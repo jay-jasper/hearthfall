@@ -416,7 +416,8 @@ export function createIslandView(canvas: HTMLCanvasElement, opts: IslandOptions 
     builtKeys.add(key);
     const list = propsByChunk.get(key) ?? [];
     const tufts = list.filter((prop) => prop.kind === 'grass');
-    const ground = chunkMesh(seed, heights, dims, cx, cz, new Set(), tufts);
+    const treeCells = new Set(list.filter((prop) => prop.kind === 'tree').map((prop) => Math.floor(prop.x) + Math.floor(prop.z) * dims.sizeX));
+    const ground = chunkMesh(seed, heights, dims, cx, cz, treeCells, tufts);
     const pool = new PoolMesh(surfaceMaterial, dummy, true);
     if (ground.mesh.position.length > 0) pool.pool.put(`${key}-ground`, 1, ground.mesh, 0);
     for (const prop of list) {

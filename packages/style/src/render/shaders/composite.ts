@@ -279,6 +279,9 @@ vec4 penAt(vec2 uv, float t){
 }
 
 vec3 decN(vec4 s){ vec2 xy = s.xy * 2.0 - 1.0; return vec3(xy, sqrt(max(0.0, 1.0 - dot(xy, xy)))); }
+// The last few 16-bit ink IDs are reserved for soft-painted surfaces (hero face/hair, grass).
+// Keep their outer silhouettes, but skip internal clump seams and normal creases.
+float softInk(vec4 s){ return step(0.999, s.z) * step(0.98, s.w); }
 
 // px is the pen's half-width for silhouettes; seams and creases, the lines inside a shape, are
 // drawn with a finer one (uInner of it), so a close-up keeps a delicate interior and a firm outline.
@@ -288,13 +291,15 @@ float surfaceEdgeAt(vec2 uv, vec2 px){
   vec3 n0 = decN(s0);
   vec2 ox = vec2(px.x * INNER, 0.0), oy = vec2(0.0, px.y * INNER);
   vec4 sa = texture(tId, uv + ox), sb = texture(tId, uv - ox), sc = texture(tId, uv + oy), sd = texture(tId, uv - oy);
-  float eId = step(0.5 / 255.0, abs(sa.z - s0.z) + abs(sa.w - s0.w));
-  eId = max(eId, step(0.5 / 255.0, abs(sb.z - s0.z) + abs(sb.w - s0.w)));
-  eId = max(eId, step(0.5 / 255.0, abs(sc.z - s0.z) + abs(sc.w - s0.w)));
-  eId = max(eId, step(0.5 / 255.0, abs(sd.z - s0.z) + abs(sd.w - s0.w)));
+  float eIdA = step(0.5 / 255.0, abs(sa.z - s0.z) + abs(sa.w - s0.w)) * (1.0 - softInk(sa) * softInk(s0));
+  float eIdB = step(0.5 / 255.0, abs(sb.z - s0.z) + abs(sb.w - s0.w)) * (1.0 - softInk(sb) * softInk(s0));
+  float eIdC = step(0.5 / 255.0, abs(sc.z - s0.z) + abs(sc.w - s0.w)) * (1.0 - softInk(sc) * softInk(s0));
+  float eIdD = step(0.5 / 255.0, abs(sd.z - s0.z) + abs(sd.w - s0.w)) * (1.0 - softInk(sd) * softInk(s0));
+  float eId = max(max(eIdA, eIdB), max(eIdC, eIdD));
   float turn = min(min(dot(n0, decN(sa)), dot(n0, decN(sb))), min(dot(n0, decN(sc)), dot(n0, decN(sd))));
   float eN = 1.0 - smoothstep(0.8, 0.9, turn);
-  return max(eId * WEIGHTS.y, eN * WEIGHTS.z);
+  float allSoft = softInk(s0) * softInk(sa) * softInk(sb) * softInk(sc) * softInk(sd);
+  return max(eId * WEIGHTS.y, eN * WEIGHTS.z * (1.0 - allSoft));
 }
 
 // Silhouettes: the depth jumps. Depth is read at whole texels, the same distance either side of the
@@ -323,7 +328,10 @@ float depthEdgeAt(vec2 uv, vec2 px){
 #endif
   vec4 s0 = texture(tId, uv);
   float drawn = step(0.5 / 255.0, s0.z + s0.w);   // bare paper has ink id 0 and no depth of its own
-  return smoothstep(uDepthT, uDepthT * 2.0, jump) * drawn * WEIGHTS.x;
+  vec4 sa = texelFetch(tId, c + ivec2(o.x, 0), 0), sb = texelFetch(tId, c - ivec2(o.x, 0), 0);
+  vec4 sc = texelFetch(tId, c + ivec2(0, o.y), 0), sd = texelFetch(tId, c - ivec2(0, o.y), 0);
+  float allSoft = softInk(s0) * softInk(sa) * softInk(sb) * softInk(sc) * softInk(sd);
+  return smoothstep(uDepthT, uDepthT * 2.0, jump) * drawn * WEIGHTS.x * (1.0 - allSoft);
 }
 
 // Four rotated sub-samples, a pixel's width apart: cheap anti-aliasing for the ink. With fewer (there

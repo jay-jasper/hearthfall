@@ -25,7 +25,9 @@ const COL = {
 };
 
 /** Stable ink groups. Equal neighbours of the same material draw no seam; a crease still inks. */
-const INK = { grass: 11, sand: 12, earth: 13, rock: 14, water: 15, rockTop: 16, leaf: 17, trunk: 18, grassTuft: 11, dirtPatch: 11, flower: 21 };
+const INK = { grass: 11, sand: 12, earth: 13, rock: 14, water: 15, rockTop: 16, leaf: 17, trunk: 18, grassTuft: 11, flower: 21 };
+// Paired with composite.ts: blades keep a soft outer contour without interior crease strokes.
+const SOFT_GRASS_INK = 65533;
 const mixRgb = (a: readonly [number, number, number], b: readonly [number, number, number], t: number): [number, number, number] => [
   Math.round(a[0] + (b[0] - a[0]) * t),
   Math.round(a[1] + (b[1] - a[1]) * t),
@@ -207,7 +209,7 @@ function blade(e: Emit, x: number, y: number, z: number, height: number, width: 
     const d: [number, number, number] = [c1[0] - side[0] * w1, c1[1], c1[2] - side[2] * w1];
     const lower = color.map((v, i) => Math.round(v + (tip[i]! - v) * t0)) as unknown as readonly [number, number, number];
     const upper = color.map((v, i) => Math.round(v + (tip[i]! - v) * t1)) as unknown as readonly [number, number, number];
-    quad(e, a, b, c, d, normal, color, PATTERN.none, INK.grassTuft, [t0 * 0.12, t0 * 0.12, t1, t1], [lower, lower, upper, upper]);
+    quad(e, a, b, c, d, normal, color, PATTERN.none, SOFT_GRASS_INK, [t0 * 0.12, t0 * 0.12, t1, t1], [lower, lower, upper, upper]);
   }
 }
 
@@ -236,22 +238,24 @@ function blossom(e: Emit, x: number, y: number, z: number, size: number): void {
 }
 
 function tuft(e: Emit, x: number, y: number, z: number, seed: number, flowers = true): number {
-  const count = 16;
+  const count = 22;
   const shades: readonly (readonly [number, number, number])[] = [
-    [92, 160, 79], [111, 178, 84], [132, 192, 91], [151, 205, 98],
+    [104, 170, 76], [120, 183, 79], [137, 196, 87], [151, 204, 91],
   ];
   const tips: readonly (readonly [number, number, number])[] = [
-    [187, 220, 107], [215, 233, 122], [235, 241, 143],
+    [194, 223, 108], [218, 235, 124], [237, 244, 146],
   ];
+  const fan = (hash(seed, 91) / 0x1_0000_0000) * Math.PI * 2;
   let top = y;
   for (let i = 0; i < count; i++) {
     const r = hash(seed, i, 31);
-    const angle = ((r % 10000) / 10000) * Math.PI * 2;
-    const height = 0.29 + ((r >>> 8) % 175) / 1000;
-    const width = 0.058 + ((r >>> 18) % 34) / 1000;
-    blade(e, x + (Math.cos(angle) * 0.036), y, z + (Math.sin(angle) * 0.036), height, width, angle, shades[i % shades.length]!, tips[i % tips.length]!);
+    const spread = (i / (count - 1) - 0.5) * 2.45 + (((r >>> 4) % 100) / 100 - 0.5) * 0.24;
+    const angle = fan + spread;
+    const height = 0.36 + ((r >>> 8) % 145) / 1000;
+    const width = 0.032 + ((r >>> 18) % 24) / 1000;
+    blade(e, x + (Math.cos(angle) * 0.02), y, z + (Math.sin(angle) * 0.02), height, width, angle, shades[i % shades.length]!, tips[i % tips.length]!);
     top = Math.max(top, y + height);
-    if (flowers && i === 0 && hash(seed, 77) % 3 === 0) blossom(e, x + Math.cos(angle) * 0.12, y + height * 0.84, z + Math.sin(angle) * 0.12, 0.035);
+    if (flowers && i === 0 && hash(seed, 77) % 3 === 0) blossom(e, x + Math.cos(angle) * 0.12, y + height * 0.84, z + Math.sin(angle) * 0.12, 0.028);
   }
   return top;
 }
@@ -396,39 +400,7 @@ export function chunkMesh(
     }
     return Math.min(EDGE_FAR, distance);
   };
-  const paintDirt = (x: number, z: number): void => {
-    const r = 0.34 + (hash(seed, x, z, 42) % 32) / 100;
-    const cx = x + 0.5 + ((hash(seed, x, z, 44) % 100) / 100 - 0.5) * 0.35;
-    const cz = z + 0.5 + ((hash(seed, x, z, 45) % 100) / 100 - 0.5) * 0.35;
-    const segments = 12;
-    const rings = [
-      { radius: 0.52, color: [130, 96, 61] as const },
-      { radius: 0.82, color: [153, 115, 72] as const },
-      { radius: 1.08, color: [174, 137, 87] as const },
-      { radius: 1.22, color: COL.grass },
-    ];
-    const point = (angle: number, radial: number, q: number): [number, number, number] => {
-      const px = cx + Math.cos(angle) * r * radial * q;
-      const pz = cz + Math.sin(angle) * r * radial * q * (0.82 + 0.12 * Math.sin(angle * 2.0 + hash(seed, x, z, 47) * 1e-6));
-      return [px, renderHeightAt(heights, dims, px, pz) + 0.008, pz];
-    };
-    for (let i = 0; i < segments; i++) {
-      const a = (i / segments) * Math.PI * 2;
-      const b = ((i + 1) / segments) * Math.PI * 2;
-      const q0 = 0.9 + ((hash(seed, x, z, i + 46) % 100) / 100) * 0.23;
-      const q1 = 0.9 + ((hash(seed, x, z, i + 54) % 100) / 100) * 0.23;
-      for (let ring = 0; ring < rings.length - 1; ring++) {
-        const inner = rings[ring]!;
-        const outer = rings[ring + 1]!;
-        const p0 = point(a, inner.radius, q0);
-        const p1 = point(b, inner.radius, q1);
-        const p2 = point(b, outer.radius, q1);
-        const p3 = point(a, outer.radius, q0);
-        quad(e, p0, p1, p2, p3, [0, 1, 0], inner.color, PATTERN.dirt, INK.dirtPatch,
-          [0, 0, 0, 0], [inner.color, inner.color, outer.color, outer.color]);
-      }
-    }
-  };
+  const tuftCells = new Set((tufts ?? []).map((t) => Math.floor(t.x) + Math.floor(t.z) * dims.sizeX));
   for (let z = rect.z0; z <= rect.z1; z++) {
     for (let x = rect.x0; x <= rect.x1; x++) {
       const h = at(heights, dims, x, z);
@@ -463,8 +435,7 @@ export function chunkMesh(
       smoothQuad([p0, p1, p2, p3], [normalAt(x, z + 1), normalAt(x + 1, z + 1), normalAt(x + 1, z), normalAt(x, z)], topColor, topPat, topInk, edge);
       grow(p0[0], p0[1], p0[2]);
       grow(p2[0], p2[1], p2[2]);
-      if (h >= 2 && hash(seed, x, z, 41) % 27 === 0) paintDirt(x, z);
-      if (!tufts && h >= 2 && !trees.has(x + z * dims.sizeX) && hash(seed, x, z, 11) % 18 === 0) {
+      if (h >= 2 && !trees.has(x + z * dims.sizeX) && !tuftCells.has(x + z * dims.sizeX) && hash(seed, x, z, 11) % 10 === 0) {
         const gx = x + 0.35 + ((hash(seed, x, z, 12) % 40) / 100);
         const gz = z + 0.35 + ((hash(seed, x, z, 13) % 40) / 100);
         const gy = renderHeightAt(heights, dims, gx, gz);

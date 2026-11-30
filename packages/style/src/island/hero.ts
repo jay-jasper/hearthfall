@@ -24,6 +24,8 @@ const SHORTS = '#66765e';
 const SHOE = '#79583e';
 const SHOE_DARK = '#5c4433';
 const BEAD = '#ffd76e';
+// The composite reserves this raw id for soft face and hair surfaces without inner ink lines.
+const SOFT_HERO_INK = 65534;
 const SPHERE: readonly (readonly [number, number])[] = [
   [0, -1], [0.52, -0.84], [0.88, -0.46], [1, 0], [0.88, 0.46], [0.52, 0.84], [0, 1],
 ];
@@ -38,10 +40,13 @@ function ellipsoid(
   rz: number,
   color: string,
   pattern: number,
-  ink: string,
+  ink: string | number,
   segments = 14,
 ): void {
-  b.setColor(color).setPattern(pattern).setInk(ink).setSway(0);
+  b.setColor(color).setPattern(pattern);
+  if (typeof ink === 'number') b.setInkId(ink);
+  else b.setInk(ink);
+  b.setSway(0);
   b.at(translation(x, y, z), () => {
     b.scale(rx, ry, rz);
     b.lathe(SPHERE, { segments, smooth: true });
@@ -95,12 +100,12 @@ export function heroParts(): HeroPart[] {
   body.quad([0.102, 0.713, -0.145], [0.149, 0.684, -0.145], [-0.128, 0.352, -0.149], [-0.169, 0.383, -0.149]);
 
   const head = new MeshBuilder({ ink: 'lumi-head' });
-  ellipsoid(head, 0, 0.175, 0.006, 0.188, 0.193, 0.163, SKIN, PATTERN.none, 'face', 16);
+  ellipsoid(head, 0, 0.175, 0.006, 0.188, 0.193, 0.163, SKIN, PATTERN.none, SOFT_HERO_INK, 16);
   // Ears peek from the fluffy hair on either side.
-  ellipsoid(head, -0.166, 0.17, 0.006, 0.045, 0.052, 0.039, SKIN, PATTERN.none, 'face', 11);
-  ellipsoid(head, 0.166, 0.17, 0.006, 0.045, 0.052, 0.039, SKIN, PATTERN.none, 'face', 11);
+  ellipsoid(head, -0.166, 0.17, 0.006, 0.045, 0.052, 0.039, SKIN, PATTERN.none, SOFT_HERO_INK, 11);
+  ellipsoid(head, 0.166, 0.17, 0.006, 0.045, 0.052, 0.039, SKIN, PATTERN.none, SOFT_HERO_INK, 11);
   // One soft cap carries most of the hair volume; a few rounded locks break its silhouette.
-  ellipsoid(head, 0, 0.285, -0.047, 0.218, 0.194, 0.18, HAIR, PATTERN.none, 'hair', 18);
+  ellipsoid(head, 0, 0.285, -0.047, 0.218, 0.194, 0.18, HAIR, PATTERN.none, SOFT_HERO_INK, 18);
   const tufts = [
     [-0.17, 0.28, -0.005, 0.075, 0.09, 0.072],
     [0.17, 0.28, -0.005, 0.075, 0.09, 0.072],
@@ -110,20 +115,22 @@ export function heroParts(): HeroPart[] {
     [-0.075, 0.415, -0.04, 0.073, 0.06, 0.07],
     [0.065, 0.41, -0.045, 0.075, 0.06, 0.07],
   ] as const;
-  tufts.forEach((t, i) => ellipsoid(head, t[0], t[1], t[2], t[3], t[4], t[5], i % 3 === 0 ? HAIR_LIGHT : HAIR, PATTERN.none, 'hair', 16));
+  tufts.forEach((t, i) => ellipsoid(head, t[0], t[1], t[2], t[3], t[4], t[5], i % 3 === 0 ? HAIR_LIGHT : HAIR, PATTERN.none, SOFT_HERO_INK, 16));
   // A handful of back locks keep the rounded silhouette from looking like a smooth cap.
   const backLocks = [
     [-0.17, 0.19, -0.08, 0.073, 0.078, 0.068], [-0.11, 0.12, -0.13, 0.075, 0.068, 0.06],
     [0.0, 0.115, -0.16, 0.078, 0.069, 0.059], [0.12, 0.13, -0.13, 0.075, 0.07, 0.061],
     [0.17, 0.21, -0.08, 0.073, 0.08, 0.068], [0.0, 0.405, -0.115, 0.08, 0.061, 0.065],
   ] as const;
-  backLocks.forEach((t, i) => ellipsoid(head, t[0], t[1], t[2], t[3], t[4], t[5], i % 3 === 0 ? HAIR_LIGHT : HAIR, PATTERN.none, 'hair', 15));
+  backLocks.forEach((t, i) => ellipsoid(head, t[0], t[1], t[2], t[3], t[4], t[5], i % 3 === 0 ? HAIR_LIGHT : HAIR, PATTERN.none, SOFT_HERO_INK, 15));
 
   // Simple, gentle face: round dot eyes, soft blush, no brow or nose strokes.
-  ellipsoid(head, -0.068, 0.165, 0.151, 0.019, 0.021, 0.017, EYE, PATTERN.none, 'face', 10);
-  ellipsoid(head, 0.068, 0.165, 0.151, 0.019, 0.021, 0.017, EYE, PATTERN.none, 'face', 10);
-  ellipsoid(head, -0.113, 0.112, 0.134, 0.037, 0.024, 0.012, CHEEK, PATTERN.none, 'face', 10);
-  ellipsoid(head, 0.113, 0.112, 0.134, 0.037, 0.024, 0.012, CHEEK, PATTERN.none, 'face', 10);
+  ellipsoid(head, -0.077, 0.15, 0.151, 0.018, 0.02, 0.016, EYE, PATTERN.none, SOFT_HERO_INK, 10);
+  ellipsoid(head, 0.077, 0.15, 0.151, 0.018, 0.02, 0.016, EYE, PATTERN.none, SOFT_HERO_INK, 10);
+  ellipsoid(head, -0.072, 0.157, 0.166, 0.005, 0.006, 0.003, '#fff4dc', PATTERN.none, SOFT_HERO_INK, 8);
+  ellipsoid(head, 0.082, 0.157, 0.166, 0.005, 0.006, 0.003, '#fff4dc', PATTERN.none, SOFT_HERO_INK, 8);
+  ellipsoid(head, -0.113, 0.112, 0.134, 0.037, 0.024, 0.012, CHEEK, PATTERN.none, SOFT_HERO_INK, 10);
+  ellipsoid(head, 0.113, 0.112, 0.134, 0.037, 0.024, 0.012, CHEEK, PATTERN.none, SOFT_HERO_INK, 10);
 
   // The signature warm lamp bead is round and visibly emissive, held by a little gold clip.
   ellipsoid(head, 0.143, 0.4, 0.058, 0.026, 0.014, 0.025, '#a98652', PATTERN.metal, 'clip', 10);
