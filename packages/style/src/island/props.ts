@@ -190,6 +190,8 @@ export function pineMesh(x: number, z: number, groundY: number, scale = 1): Mesh
 /** Moss-capped cluster of rounded stones. */
 export function rockMesh(x: number, z: number, groundY: number): MeshData {
   const b = new MeshBuilder({ ink: `rock-${x}-${z}` });
+  // A boulder pile about 1 unit tall: big enough to read next to 小灯 (1.1) like the props sheet.
+  const k = 1.4;
   const stones = [
     [-0.24, 0.19, -0.08, 0.29, 0.23, 0.26],
     [0.11, 0.21, -0.11, 0.32, 0.26, 0.3],
@@ -200,20 +202,19 @@ export function rockMesh(x: number, z: number, groundY: number): MeshData {
   for (let i = 0; i < stones.length; i++) {
     const s = stones[i]!;
     const tint = i % 3 === 0 ? '#91a49d' : i % 3 === 1 ? '#a8b7ad' : '#82948d';
-    blob(b, x + s[0], groundY + s[1], z + s[2], s[3], s[4], s[5], {
+    blob(b, x + s[0] * k, groundY + s[1] * k, z + s[2] * k, s[3] * k, s[4] * k, s[5] * k, {
       color: tint,
       pattern: PATTERN.rock,
       ink: 'stone',
       segments: 12,
     });
-    if (i > 0) {
-      blob(b, x + s[0] - 0.04, groundY + s[1] + s[4] * 0.79, z + s[2] - 0.02, s[3] * 0.55, 0.045, s[5] * 0.55, {
-        color: i % 2 === 0 ? '#809662' : '#a0b374',
-        pattern: PATTERN.leaves,
-        ink: 'moss',
-        segments: 10,
-      });
-    }
+    // Moss sits on every crown and spills a little down the sides: a thick, saturated cap.
+    blob(b, x + (s[0] - 0.03) * k, groundY + (s[1] + s[4] * 0.66) * k, z + (s[2] - 0.015) * k, s[3] * 0.8 * k, 0.085 * k, s[5] * 0.8 * k, {
+      color: i % 2 === 0 ? '#7d9a4c' : '#93b25a',
+      pattern: PATTERN.leaves,
+      ink: 'moss',
+      segments: 10,
+    });
   }
   return b.build();
 }
