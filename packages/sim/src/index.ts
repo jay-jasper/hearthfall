@@ -1,2 +1,13 @@
 export { MAX_CATCHUP, TICK, seedStamp, stepClock } from './tick';
 export type { ClockStep } from './tick';
+export { createWorld, countProps, ISLAND_SIZE, columnAt } from './world/gen';
+export { worldHash } from './world/hash';
+export { BIOME } from './world/types';
+export type { BiomeId, PlayerState, Prop, PropKind, World } from './world/types';
+export { keysToStick, stickToWorld } from './player/intent';
+export type { Stick, WorldDir } from './player/intent';
+export { PLAYER_RADIUS, WALK_SPEED, hitsProp, standable, stepPlayer } from './player/move';
+export { blocksSegment, occludingProps, pickWorld, rayCylinder } from './player/pick';
+export type { PickHit, Ray } from './player/pick';
+export { DAY_SECONDS, clockFace, partMiddle, partOf } from './time';
+export type { ClockFace, DayPart } from './time';
