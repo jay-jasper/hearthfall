@@ -55,6 +55,16 @@ export function hearthMesh(x: number, z: number, groundY: number): MeshData {
   return b.build();
 }
 
+/** A low stone pile, about 0.7 tall, readable from every side. */
+export function rockMesh(x: number, z: number, groundY: number): MeshData {
+  const b = new MeshBuilder({ ink: `rock-${x}-${z}` });
+  b.setColor(PALETTE.rock).setPattern(PATTERN.rock).setInk('stones').setSway(0);
+  b.box([x - 0.28, groundY, z - 0.22], [x + 0.22, groundY + 0.32, z + 0.24], { skip: ['bottom'] });
+  b.setColor(PALETTE.stone).setPattern(PATTERN.rock).setInk('cap');
+  b.box([x - 0.12, groundY + 0.28, z - 0.12], [x + 0.18, groundY + 0.58, z + 0.16], { skip: ['bottom'] });
+  return b.build();
+}
+
 export function mergeProps(meshes: readonly MeshData[]): MeshData {
   return mergeMeshes(meshes);
 }

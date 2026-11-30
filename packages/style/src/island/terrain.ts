@@ -199,7 +199,16 @@ export interface BuiltChunk {
  * One 16×16 chunk: terraces, sea quads, and a few grass cards baked into the same pool
  * (render scheme A). Trees are merged by the caller so a chunk with none stays a ground mesh.
  */
-export function chunkMesh(seed: number, heights: Uint8Array, dims: WorldDims, cx: number, cz: number, trees: ReadonlySet<number>): BuiltChunk {
+export function chunkMesh(
+  seed: number,
+  heights: Uint8Array,
+  dims: WorldDims,
+  cx: number,
+  cz: number,
+  trees: ReadonlySet<number>,
+  /** When set, these tufts are baked instead of the placeholder scatter. */
+  tufts?: readonly { x: number; z: number }[],
+): BuiltChunk {
   const rect = chunkAt(dims, cx, cz);
   const e = emit();
   const { cellH, seaY } = dims;
@@ -247,7 +256,7 @@ export function chunkMesh(seed: number, heights: Uint8Array, dims: WorldDims, cx
       grow(x, 0, z);
       grow(x + 1, y1, z + 1);
       // Grass cards, scheme A: baked into the chunk. Skip tree cells so a trunk isn't inside a tuft.
-      if (h >= 2 && !trees.has(x + z * dims.sizeX) && hash(seed, x, z, 11) % 19 === 0) {
+      if (!tufts && h >= 2 && !trees.has(x + z * dims.sizeX) && hash(seed, x, z, 11) % 19 === 0) {
         const gx = x + 0.35 + ((hash(seed, x, z, 12) % 40) / 100);
         const gz = z + 0.35 + ((hash(seed, x, z, 13) % 40) / 100);
         const gy = y1;
@@ -256,6 +265,16 @@ export function chunkMesh(seed: number, heights: Uint8Array, dims: WorldDims, cx
         card(e, [gx, gy, gz - 0.18], [gx, gy, gz + 0.18], [gx, gy + gh, gz + 0.18], [gx, gy + gh, gz - 0.18], [1, 0, 0]);
         grow(gx, gy + gh, gz);
       }
+    }
+  }
+  if (tufts) {
+    for (const t of tufts) {
+      if (t.x < rect.x0 || t.z < rect.z0 || t.x >= rect.x1 + 1 || t.z >= rect.z1 + 1) continue;
+      const gy = at(heights, dims, Math.floor(t.x), Math.floor(t.z)) * cellH;
+      const gh = 0.26 + ((Math.abs(Math.round(t.x * 10 + t.z)) % 5) * 0.03);
+      card(e, [t.x - 0.16, gy, t.z], [t.x + 0.16, gy, t.z], [t.x + 0.16, gy + gh, t.z], [t.x - 0.16, gy + gh, t.z], [0, 0, 1]);
+      card(e, [t.x, gy, t.z - 0.16], [t.x, gy, t.z + 0.16], [t.x, gy + gh, t.z + 0.16], [t.x, gy + gh, t.z - 0.16], [1, 0, 0]);
+      grow(t.x, gy + gh, t.z);
     }
   }
   const center: [number, number, number] = [(minX + maxX) / 2, (minY + maxY) / 2, (minZ + maxZ) / 2];

@@ -11,6 +11,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@hearthfall/sim": "workspace:*",
     "@hearthfall/style": "workspace:*"
   },
   "devDependencies": {

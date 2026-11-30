@@ -3,11 +3,12 @@
 // no precip. Day and night are a grade switch the page asks for.
 
 import * as THREE from 'three';
-import { chunksAcross, groundMapFor, ISLAND_DIMS, type WorldDims } from '@/core/dims';
+import { CELL_H, chunksAcross, groundMapFor, ISLAND_DIMS, type WorldDims } from '@/core/dims';
 import { hash } from '@/core/rand';
-import { mergeMeshes, meshBounds, parseColor } from '@/gen/mesh';
+import { meshBounds, parseColor } from '@/gen/mesh';
+import { heroMatrices, heroParts, type HeroPose } from '@/island/hero';
+import { pineMesh, rockMesh } from '@/island/props';
 import { chunkMesh, islandHeights, lookout, treeSites } from '@/island/terrain';
-import { hearthMesh, pineMesh } from '@/island/props';
 import { CLEAR, SUMMER } from '@/life/season';
 import type { DayPart } from '@/life/api';
 import { partPhases, timeAt } from '@/life/signals';
@@ -15,8 +16,8 @@ import { GRADE, LOOK } from '@/style/look';
 import { PALETTE } from '@/style/palette';
 import { SEASON_LOOK } from '@/style/season';
 import { selectChunks, type ChunkSphere } from './cull';
-import { eyeFrame } from './eyecam';
-import { FOG_REACH, createFollow, dragFollow, followPose, stepFollow, zoomFollow, type FollowState } from './follow-cam';
+import { eyeFrame, eyeRay, type EyeFrame } from './eyecam';
+import { FOG_REACH, createFollow, dragFollow, followPose, setFollowGoal, stepFollow, zoomFollow, type FollowState } from './follow-cam';
 import { gradeAt } from './grade';
 import { paperOf, seasonFrame, seasonGrade } from './season';
 import { PoolMesh } from './poolmesh';
@@ -37,14 +38,51 @@ const PARTS: readonly DayPart[] = ['day', 'dusk', 'night', 'dawn'];
 export interface IslandStats {
   visibleChunks: number;
   chunkTotal: number;
+  /** Chunks whose geometry exists. The rest stream in nearest-first. */
+  builtChunks: number;
   /** Smoothed frames per second of the render loop. */
   fps: number;
   part: DayPart;
+  /** Milliseconds to build the first 3×3 chunks. */
+  bootMs: number;
+}
+
+export interface IslandProp {
+  id: number;
+  kind: 'tree' | 'rock' | 'grass';
+  x: number;
+  z: number;
+}
+
+export interface IslandContent {
+  heights: Uint8Array;
+  props: readonly IslandProp[];
+  spawn: { x: number; z: number };
+}
+
+export interface IslandRay {
+  ox: number;
+  oy: number;
+  oz: number;
+  dx: number;
+  dy: number;
+  dz: number;
 }
 
 export interface IslandView {
   readonly part: DayPart;
+  /** Camera yaw in degrees. The input layer turns WASD into a world direction with this. */
+  yaw(): number;
+  eye(): { x: number; y: number; z: number } | null;
   setPart(part: DayPart): void;
+  /** 0–1 through the day, for the grade. */
+  setPhase(phase: number): void;
+  setFocus(x: number, y: number, z: number): void;
+  setHero(pose: HeroPose): void;
+  /** Prop ids that should hollow out to an ink shell. */
+  setOccluders(ids: readonly number[]): void;
+  /** Ray through a CSS pixel of the canvas, from the latest frame. */
+  ray(x: number, y: number): IslandRay | null;
   cyclePart(): DayPart;
   drag(dx: number, dy: number): void;
   zoom(deltaY: number): void;
@@ -56,6 +94,7 @@ export interface IslandView {
 export interface IslandOptions {
   dims?: WorldDims;
   seed?: number;
+  content?: IslandContent;
   /** Device pixels per CSS pixel. Default min(devicePixelRatio, 2). */
   pixelRatio?: number;
 }
@@ -93,7 +132,7 @@ export function createIslandView(canvas: HTMLCanvasElement, opts: IslandOptions 
   renderer.info.autoReset = false;
 
   const slots = new SlotTable();
-  const slotTex = new THREE.DataTexture(slots.data, SLOT_WIDTH, slots.rows, THREE.RGBAFormat, THREE.FloatType);
+  let slotTex = new THREE.DataTexture(slots.data, SLOT_WIDTH, slots.rows, THREE.RGBAFormat, THREE.FloatType);
   slotTex.magFilter = slotTex.minFilter = THREE.NearestFilter;
   slotTex.generateMipmaps = false;
   slotTex.colorSpace = THREE.NoColorSpace;
@@ -337,51 +376,85 @@ export function createIslandView(canvas: HTMLCanvasElement, opts: IslandOptions 
   const persp = new THREE.PerspectiveCamera(40, 1, 0.012, FOG_REACH);
   persp.matrixAutoUpdate = false;
 
-  const heights = islandHeights(seed, dims);
-  const sites = treeSites(seed, heights, dims);
-  const treeSet = new Set(sites.map((s) => s.x + s.z * dims.sizeX));
-  const byChunk = new Map<string, ReturnType<typeof pineMesh>[]>();
-  for (const site of sites) {
-    const cx = Math.floor(site.x / dims.chunk);
-    const cz = Math.floor(site.z / dims.chunk);
-    const key = `${cx},${cz}`;
-    const y = heights[site.x + site.z * dims.sizeX]! * dims.cellH;
-    const scale = 0.85 + (hash(seed, site.x, site.z, 9) % 50) / 100;
-    const list = byChunk.get(key) ?? [];
-    list.push(pineMesh(site.x, site.z, y, scale));
-    byChunk.set(key, list);
+  let grounded = false;
+  const content = opts.content ?? legacyContent(seed, dims);
+  const heights = content.heights;
+  const propsByChunk = new Map<string, IslandProp[]>();
+  for (const prop of content.props) {
+    const key = `${Math.floor(prop.x / dims.chunk)},${Math.floor(prop.z / dims.chunk)}`;
+    const list = propsByChunk.get(key) ?? [];
+    list.push(prop);
+    propsByChunk.set(key, list);
   }
-  const spot = lookout(heights, dims);
-  const hx = spot.x;
-  const hz = spot.z;
-  const hearthY = spot.level * dims.cellH;
-  const hearthKey = `${Math.floor(hx / dims.chunk)},${Math.floor(hz / dims.chunk)}`;
-  const hearthList = byChunk.get(hearthKey) ?? [];
-  hearthList.push(hearthMesh(hx + 0.5, hz + 0.5, hearthY));
-  byChunk.set(hearthKey, hearthList);
 
   const draws: { mesh: PoolMesh; sphere: ChunkSphere }[] = [];
   const { chunksX, chunksZ } = chunksAcross(dims);
   const dummy = new THREE.MeshBasicMaterial();
-  for (let cz = 0; cz < chunksZ; cz++) {
-    for (let cx = 0; cx < chunksX; cx++) {
-      const built = chunkMesh(seed, heights, dims, cx, cz, treeSet);
-      const extra = byChunk.get(`${cx},${cz}`) ?? [];
-      const mesh = extra.length > 0 ? mergeMeshes([built.mesh, ...extra]) : built.mesh;
-      const bounds = meshBounds(mesh);
-      const center: [number, number, number] = [
-        (bounds.min[0] + bounds.max[0]) / 2,
-        (bounds.min[1] + bounds.max[1]) / 2,
-        (bounds.min[2] + bounds.max[2]) / 2,
-      ];
-      const radius = Math.hypot(bounds.max[0] - bounds.min[0], bounds.max[1] - bounds.min[1], bounds.max[2] - bounds.min[2]) / 2 + 1.5;
-      const pool = new PoolMesh(surfaceMaterial, dummy, true);
-      pool.pool.put(`${cx},${cz}`, 1, mesh);
-      world.add(pool.mesh);
-      pool.sync();
-      draws.push({ mesh: pool, sphere: { id: `${cx},${cz}`, center, radius } });
+  const builtKeys = new Set<string>();
+  const occluders: { id: number; slot: number; x: number; z: number }[] = [];
+  const fades = new Map<number, number>();
+
+  const buildChunk = (cx: number, cz: number): void => {
+    if (cx < 0 || cz < 0 || cx >= chunksX || cz >= chunksZ) return;
+    const key = `${cx},${cz}`;
+    if (builtKeys.has(key)) return;
+    builtKeys.add(key);
+    const list = propsByChunk.get(key) ?? [];
+    const tufts = list.filter((prop) => prop.kind === 'grass');
+    const ground = chunkMesh(seed, heights, dims, cx, cz, new Set(), tufts);
+    const pool = new PoolMesh(surfaceMaterial, dummy, true);
+    if (ground.mesh.position.length > 0) pool.pool.put(`${key}-ground`, 1, ground.mesh, 0);
+    for (const prop of list) {
+      if (prop.kind === 'grass') continue;
+      const ix = Math.floor(prop.x);
+      const iz = Math.floor(prop.z);
+      const gy = (heights[ix + iz * dims.sizeX] ?? 1) * CELL_H;
+      const mesh = prop.kind === 'tree' ? pineMesh(prop.x - 0.5, prop.z - 0.5, gy, 0.85 + (prop.id % 5) * 0.06) : rockMesh(prop.x, prop.z, gy);
+      const slot = slots.alloc(true);
+      slots.setParams(slot, 1, 0, 0, 0);
+      pool.pool.put(`${key}-p${prop.id}`, prop.id, mesh, slot);
+      occluders.push({ id: prop.id, slot, x: prop.x, z: prop.z });
     }
+    world.add(pool.mesh);
+    pool.sync();
+    const bounds = meshBounds(ground.mesh);
+    const center: [number, number, number] = [
+      (bounds.min[0] + bounds.max[0]) / 2,
+      (bounds.min[1] + bounds.max[1]) / 2,
+      (bounds.min[2] + bounds.max[2]) / 2,
+    ];
+    const radius = Math.hypot(bounds.max[0] - bounds.min[0], bounds.max[1] - bounds.min[1], bounds.max[2] - bounds.min[2]) / 2 + 2.5;
+    draws.push({ mesh: pool, sphere: { id: key, center, radius } });
+    grounded = false;
+  };
+
+  const bootStart = performance.now();
+  const spawnCx = Math.floor(content.spawn.x / dims.chunk);
+  const spawnCz = Math.floor(content.spawn.z / dims.chunk);
+  for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) buildChunk(spawnCx + dx, spawnCz + dz);
+  const bootMs = performance.now() - bootStart;
+
+  const rimMaterial = new THREE.RawShaderMaterial({
+    glslVersion: THREE.GLSL3,
+    defines: { PERSP: 1, RIM: 1 },
+    vertexShader: surfaceVertex,
+    fragmentShader: surfaceFragment,
+    uniforms: surfaceUniforms,
+    depthTest: false,
+    depthWrite: false,
+  });
+  const heroPool = new PoolMesh(surfaceMaterial, dummy, false);
+  const heroRim = heroPool.addView(rimMaterial);
+  const heroSlots = new Map<string, number>();
+  for (const part of heroParts()) {
+    const slot = slots.alloc(true);
+    heroSlots.set(part.name, slot);
+    heroPool.pool.put(part.name, 1, part.mesh, slot);
   }
+  world.add(heroPool.mesh);
+  world.add(heroRim);
+  heroPool.sync();
+  heroRim.visible = true;
 
   setLinear(surfaceUniforms.uInk.value, PALETTE.ink);
   setLinear(surfaceUniforms.uSand.value, PALETTE.sand);
@@ -417,14 +490,18 @@ export function createIslandView(canvas: HTMLCanvasElement, opts: IslandOptions 
   setSrgb(skyUniforms.uSeaWash.value, PALETTE.sea);
 
   let part: DayPart = 'day';
-  // Yaw 180 looks south, toward the shore the lookout was walked to.
-  let follow: FollowState = createFollow([hx + 0.5, hearthY + 0.6, hz + 0.5], { yaw: 180, pitch: 42 });
+  let phase01 = partPhases().day.mid;
+  const spawnY = (heights[Math.floor(content.spawn.x) + Math.floor(content.spawn.z) * dims.sizeX] ?? 1) * CELL_H;
+  let follow: FollowState = createFollow([content.spawn.x, spawnY + 0.7, content.spawn.z], { yaw: 20, pitch: 48 });
   let width = 0;
   let height = 0;
   let fps = 0;
   let lastMs = 0;
-  let grounded = false;
-  const spheres = draws.map((d) => d.sphere);
+  let hero: HeroPose | null = null;
+  let blockIds = new Set<number>();
+  let eyeNow: EyeFrame | null = null;
+  let slotGeneration = slots.generation;
+  const focus = { x: content.spawn.x, y: spawnY + 0.7, z: content.spawn.z };
 
   const resize = (): void => {
     const w = Math.max(1, canvas.clientWidth || canvas.width || 1);
@@ -440,6 +517,64 @@ export function createIslandView(canvas: HTMLCanvasElement, opts: IslandOptions 
     compositeUniforms.tColor.value = town.color;
     compositeUniforms.tId.value = town.id;
     compositeUniforms.tDepth.value = town.depth;
+  };
+
+  const streamChunks = (x: number, z: number): void => {
+    const pending: { cx: number; cz: number; d: number }[] = [];
+    for (let cz = 0; cz < chunksZ; cz++) {
+      for (let cx = 0; cx < chunksX; cx++) {
+        if (builtKeys.has(`${cx},${cz}`)) continue;
+        const dx = (cx + 0.5) * dims.chunk - x;
+        const dz = (cz + 0.5) * dims.chunk - z;
+        pending.push({ cx, cz, d: dx * dx + dz * dz });
+      }
+    }
+    pending.sort((a, b) => a.d - b.d);
+    const budget = performance.now() + 6;
+    for (const job of pending) {
+      buildChunk(job.cx, job.cz);
+      if (performance.now() > budget) break;
+    }
+  };
+
+  const poseHero = (): void => {
+    if (!hero) return;
+    const matrices = heroMatrices(hero);
+    for (const [name, slot] of heroSlots) {
+      const matrix = matrices[name as keyof typeof matrices];
+      if (matrix) slots.setMatrix(slot, matrix);
+    }
+  };
+
+  const fadeOccluders = (eye: EyeFrame, dt: number): void => {
+    const k = 1 - Math.exp(-dt / 0.15);
+    for (const item of occluders) {
+      const target = blockIds.has(item.id) ? 1 : 0;
+      const prev = fades.get(item.id) ?? 0;
+      const next = prev + (target - prev) * (dt > 0 ? k : 1);
+      if (Math.abs(next - prev) < 0.002 && next === target) continue;
+      fades.set(item.id, next);
+      slots.setParams(item.slot, 1, 0, next, 0);
+    }
+  };
+
+  const uploadSlots = (): void => {
+    if (slots.generation !== slotGeneration) {
+      slotGeneration = slots.generation;
+      slotTex.dispose();
+      slotTex = new THREE.DataTexture(slots.data, SLOT_WIDTH, slots.rows, THREE.RGBAFormat, THREE.FloatType);
+      slotTex.magFilter = slotTex.minFilter = THREE.NearestFilter;
+      slotTex.generateMipmaps = false;
+      slotTex.colorSpace = THREE.NoColorSpace;
+      slotTex.needsUpdate = true;
+      surfaceUniforms.uSlots.value = slotTex;
+      slots.dirty = false;
+      return;
+    }
+    if (slots.dirty) {
+      slots.dirty = false;
+      slotTex.needsUpdate = true;
+    }
   };
 
   const paintGround = (): void => {
@@ -458,8 +593,36 @@ export function createIslandView(canvas: HTMLCanvasElement, opts: IslandOptions 
     get part() {
       return part;
     },
+    yaw() {
+      return follow.yaw;
+    },
+    eye() {
+      if (!eyeNow) return null;
+      return { x: eyeNow.eye[0], y: eyeNow.eye[1], z: eyeNow.eye[2] };
+    },
     setPart(next) {
       part = next;
+      phase01 = partPhases()[next].mid;
+    },
+    setPhase(phase) {
+      phase01 = Math.min(0.999, Math.max(0, phase));
+    },
+    setFocus(x, y, z) {
+      focus.x = x;
+      focus.y = y;
+      focus.z = z;
+      follow = setFollowGoal(follow, [x, y, z]);
+    },
+    setHero(pose) {
+      hero = pose;
+    },
+    setOccluders(ids) {
+      blockIds = new Set(ids);
+    },
+    ray(x, y) {
+      if (!eyeNow || width < 1) return null;
+      const hit = eyeRay(eyeNow, x, y, width, height);
+      return { ox: hit.origin[0], oy: hit.origin[1], oz: hit.origin[2], dx: hit.dir[0], dy: hit.dir[1], dz: hit.dir[2] };
     },
     cyclePart() {
       part = PARTS[(PARTS.indexOf(part) + 1) % PARTS.length]!;
@@ -481,14 +644,18 @@ export function createIslandView(canvas: HTMLCanvasElement, opts: IslandOptions 
       if (dt > 0) fps = fps === 0 ? 1 / dt : fps * 0.9 + (0.1 / dt);
       follow = stepFollow(follow, dt);
       const seconds = nowMs / 1000;
+      poseHero();
       const pose = followPose(follow);
       const eye = eyeFrame(pose, width, height, { center: [...pose.eye], reach: FOG_REACH });
-      const chosen = new Set(selectChunks(spheres, eye, FOG_REACH).map((s) => s.id));
+      fadeOccluders(eye, dt);
+      uploadSlots();
+      streamChunks(focus.x, focus.z);
+      const chosen = new Set(selectChunks(draws.map((d) => d.sphere), eye, FOG_REACH).map((s) => s.id));
       for (const d of draws) d.mesh.mesh.visible = chosen.has(d.sphere.id);
 
       applyEye(persp, eye, width, height);
-      const phases = partPhases();
-      const grade = seasonGrade(gradeAt(timeAt(phases[part].mid, seconds)), seasonFrame(SUMMER, CLEAR));
+      eyeNow = eye;
+      const grade = seasonGrade(gradeAt(timeAt(phase01, seconds)), seasonFrame(SUMMER, CLEAR));
       const paper = paperOf(seasonFrame(SUMMER, CLEAR));
       const su = surfaceUniforms;
       su.uTime.value = seconds;
@@ -565,7 +732,7 @@ export function createIslandView(canvas: HTMLCanvasElement, opts: IslandOptions 
       renderer.setRenderTarget(null);
       renderer.render(postScene, postCamera);
 
-      return { visibleChunks: chosen.size, chunkTotal: draws.length, fps, part };
+      return { visibleChunks: chosen.size, chunkTotal: chunksX * chunksZ, builtChunks: builtKeys.size, fps, part, bootMs };
     },
     dispose() {
       for (const d of draws) d.mesh.dispose();
@@ -575,6 +742,8 @@ export function createIslandView(canvas: HTMLCanvasElement, opts: IslandOptions 
       slotTex.dispose();
       windTex.dispose();
       noiseTex.dispose();
+      heroPool.dispose();
+      rimMaterial.dispose();
       surfaceMaterial.dispose();
       heightMaterial.dispose();
       shadeMaterial.dispose();
@@ -607,6 +776,18 @@ export function createIslandView(canvas: HTMLCanvasElement, opts: IslandOptions 
     t.depth.dispose();
     t.draw.dispose();
   }
+}
+
+function legacyContent(seed: number, dims: WorldDims): IslandContent {
+  const heights = islandHeights(seed, dims);
+  const spot = lookout(heights, dims);
+  const props: IslandProp[] = treeSites(seed, heights, dims).map((site, index) => ({
+    id: index + 1,
+    kind: 'tree' as const,
+    x: site.x + 0.5,
+    z: site.z + 0.5,
+  }));
+  return { heights, props, spawn: { x: spot.x + 0.5, z: spot.z + 0.5 } };
 }
 
 function fullscreen(): THREE.BufferGeometry {

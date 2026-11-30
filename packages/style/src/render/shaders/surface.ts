@@ -979,6 +979,25 @@ void main(){
     col = mix(col, uInk, clamp(pen * uPencil, 0.0, 1.0));
   }
 
+#ifdef RIM
+  // Always-on ink contour for the player: a fresnel shell, drawn with depth testing off.
+  {
+    vec3 vd = normalize(uZOrigin - vW);
+    float fres = pow(1.0 - abs(dot(normalize(vN), vd)), 2.0);
+    if (fres < 0.62) discard;
+    oColor = vec4(uInk, 1.0);
+    oId = vec4(normalize(vVN).xy * 0.5 + 0.5, vId);
+    return;
+  }
+#endif
+  // Occluder hollow. Slot param c (vParams.z) in (0, 1] discards the interior and leaves a shell,
+  // so the player stays readable and the composite still inks the outline. Glass keeps param c.
+  if (vParams.z > 0.02 && abs(vPat - 7.0) > 0.5) {
+    vec3 vd = normalize(uZOrigin - vW);
+    float fres = 1.0 - abs(dot(n, vd));
+    if (fres < vParams.z * 0.78) discard;
+  }
+
   oColor = vec4(toSrgb(col), glow);
   oId = vec4(normalize(vVN).xy * 0.5 + 0.5, vId);
 #endif

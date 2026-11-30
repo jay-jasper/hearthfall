@@ -26,6 +26,9 @@ importers:
 
   apps/game:
     dependencies:
+      '@hearthfall/sim':
+        specifier: workspace:*
+        version: link:../../packages/sim
       '@hearthfall/style':
         specifier: workspace:*
         version: link:../../packages/style
