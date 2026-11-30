@@ -207,6 +207,7 @@ uniform vec4 uInkW;        // line widths: far, near outline, inner; and the far
 uniform vec2 uInkPx;       // the zooms (CSS pixels per unit) called far and near
 uniform float uFlat;       // 0 stars on the sky, to 1 stars on the page (a narrow field of view: eyecam.ts)
 uniform vec3 uMoon;        // the moon's direction
+uniform vec4 uHaze;       // dusk haze: peach rgb, strength w
 uniform vec2 uPaperFar;    // distance along the view where drawing fades into the paper (start, end)
 float gInner = 1.0;
 vec3 gWeights = vec3(1.0);
@@ -540,6 +541,12 @@ void main(){
     float drawnFar = step(0.5 / 255.0, sidFar.z + sidFar.w);
     float zFar = linZ(texture(tDepth, vUv).x);
     g = mix(g, uFogCol, smoothstep(uPaperFar.x, uPaperFar.y, zFar) * drawnFar);
+    // Dusk: a peach haze gathers toward the horizon (the far drawing and the top of the page).
+    if (uHaze.w > 0.0) {
+      float far = smoothstep(uPaperFar.x * 0.35, uPaperFar.y, zFar) * drawnFar + (1.0 - drawnFar);
+      float high = smoothstep(0.35, 1.0, vUv.y);
+      g = mix(g, uHaze.rgb, uHaze.w * clamp(max(far, high * 0.8), 0.0, 1.0));
+    }
   }
 #endif
   float dens = mix(1.0, 0.8 + 0.2 * pen.w, steady);

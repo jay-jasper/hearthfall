@@ -360,6 +360,8 @@ export function createIslandView(canvas: HTMLCanvasElement, opts: IslandOptions 
     uMoon: { value: new THREE.Vector3(0.45, 0.42, -0.79).normalize() },
     uFlat: { value: 0 },
     uPaperFar: { value: new THREE.Vector2(FOG_REACH * 0.34, FOG_REACH * 0.88) },
+    // Dusk haze: peach colour (rgb) and strength (w), washed over the far and upper picture.
+    uHaze: { value: new THREE.Vector4(1, 0.78, 0.66, 0) },
   };
   const compositeMaterial = new THREE.RawShaderMaterial({
     glslVersion: THREE.GLSL3,
@@ -705,7 +707,8 @@ export function createIslandView(canvas: HTMLCanvasElement, opts: IslandOptions 
       su.uHatch.value = LOOK.hatch;
       su.uHatchSpacing.value = LOOK.hatchSpacing;
       su.uGlow.value = grade.glow;
-      su.uFirePower.value = 0.2 + grade.glow * 2.8;
+      // Squared: at dusk (glow about half) the hearth is a warm accent, at night the focal light.
+      su.uFirePower.value = 0.15 + grade.glow * grade.glow * 2.85;
       su.uSlope.value = grade.slope;
       su.uCast.value = grade.cast;
       const warm = Math.min(1, Math.max(0, (grade.tint[0] - grade.tint[2]) * 4));
@@ -755,6 +758,8 @@ export function createIslandView(canvas: HTMLCanvasElement, opts: IslandOptions 
         paper[1] * grade.tint[1] + grade.lift[1],
         paper[2] * grade.tint[2] + grade.lift[2],
       );
+
+      cu.uHaze.value.w = timeSignal.part === 'dusk' ? 0.42 : timeSignal.part === 'dawn' ? 0.18 : 0;
 
       if (!grounded) paintGround();
       for (const d of draws) d.mesh.mesh.visible = chosen.has(d.sphere.id);

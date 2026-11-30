@@ -268,7 +268,7 @@ export function hearthMesh(x: number, z: number, groundY: number): MeshData {
     const a = (i / ring) * Math.PI * 2;
     const r = 0.39 + (i % 3) * 0.018;
     blob(b, x + Math.cos(a) * r, groundY + 0.1, z + Math.sin(a) * r, 0.15, 0.12, 0.13, {
-      color: i % 3 === 0 ? '#c9b9a0' : '#d8c8af',
+      color: i % 3 === 0 ? '#a6aaa0' : '#b9bcb1',
       pattern: PATTERN.stone,
       ink: 'stones',
       segments: 10,

@@ -1000,8 +1000,13 @@ void main(){
     float faceFire = 0.36 + 0.64 * max(dot(n, toFire / max(fireDistance, 0.001)), 0.0);
     float flicker = 0.9 + 0.075 * sin(uTime * 13.7) + 0.035 * sin(uTime * 23.1 + 0.8);
     float fire = pow(falloff, 1.35) * uFirePower * flicker * faceFire;
-    col = col * (1.0 + fire * vec3(1.3, 0.56, 0.09)) + fire * vec3(0.36, 0.075, 0.008);
-    glow = max(glow, fire * 0.24);
+    // Room left before white: an already lit (dusk) surface takes less, so the ground never blows
+    // out and grey stones warm toward amber instead of pink.
+    float room = 1.0 - 0.75 * clamp(dot(col, vec3(0.3, 0.59, 0.11)), 0.0, 1.0);
+    col = col * (1.0 + fire * room * vec3(1.0, 0.72, 0.3)) + fire * room * vec3(0.26, 0.15, 0.035);
+    // The glow channel skips the grade and feeds the halo: only a little, and mostly at night, or the
+    // dusk ground round the fire washes out to a flat ungraded yellow.
+    glow = max(glow, fire * 0.1 * uGlow);
     float moonRim = uGlow * pow(1.0 - abs(dot(normalize(n), normalize(uZOrigin - vW))), 3.2);
     col += vec3(0.018, 0.035, 0.085) * moonRim;
   }
