@@ -1,0 +1,25 @@
+{
+  "name": "hearthfall",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.33.4",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "dev": "pnpm --filter @hearthfall/game dev",
+    "build": "pnpm --filter @hearthfall/game build",
+    "check": "pnpm -r typecheck && pnpm lint && pnpm -r test && pnpm analytics:check",
+    "lint": "eslint . --max-warnings 0",
+    "analytics:check": "node tools/no-analytics.mjs",
+    "sim": "pnpm --filter @hearthfall/sim simulate",
+    "bench": "pnpm --filter @hearthfall/style exec vitest run src/island/bench.test.ts"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "eslint": "^10.15.0",
+    "typescript": "~6.0",
+    "typescript-eslint": "^8.73.0",
+    "vitest": "^5.1.1"
+  }
+}
