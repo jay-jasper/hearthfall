@@ -1,0 +1,631 @@
+// The island view: littlecity's ink passes (surface → composite), a perspective follow
+// camera, and one vertex pool per 16×16 chunk. Not the town view — no resolve, no ghost,
+// no precip. Day and night are a grade switch the page asks for.
+
+import * as THREE from 'three';
+import { chunksAcross, groundMapFor, ISLAND_DIMS, type WorldDims } from '@/core/dims';
+import { hash } from '@/core/rand';
+import { mergeMeshes, meshBounds, parseColor } from '@/gen/mesh';
+import { chunkMesh, islandHeights, lookout, treeSites } from '@/island/terrain';
+import { hearthMesh, pineMesh } from '@/island/props';
+import { CLEAR, SUMMER } from '@/life/season';
+import type { DayPart } from '@/life/api';
+import { partPhases, timeAt } from '@/life/signals';
+import { GRADE, LOOK } from '@/style/look';
+import { PALETTE } from '@/style/palette';
+import { SEASON_LOOK } from '@/style/season';
+import { selectChunks, type ChunkSphere } from './cull';
+import { eyeFrame } from './eyecam';
+import { FOG_REACH, createFollow, dragFollow, followPose, stepFollow, zoomFollow, type FollowState } from './follow-cam';
+import { gradeAt } from './grade';
+import { paperOf, seasonFrame, seasonGrade } from './season';
+import { PoolMesh } from './poolmesh';
+import { SLOT_WIDTH, SlotTable } from './slots';
+import { compositeFragment, screenVertex, skyFragment } from './shaders/composite';
+import { heightFragment, heightVertex, shadeFragment } from './shaders/ground';
+import { surfaceFragment, surfaceVertex } from './shaders/surface';
+
+const LIGHT = (() => {
+  const v = [0.35, 1, 0.6] as const;
+  const len = Math.hypot(v[0], v[1], v[2]);
+  return [v[0] / len, v[1] / len, v[2] / len] as const;
+})();
+
+const Z_STEP = 1.5 * (2 / 2 ** 24);
+const PARTS: readonly DayPart[] = ['day', 'dusk', 'night', 'dawn'];
+
+export interface IslandStats {
+  visibleChunks: number;
+  chunkTotal: number;
+  /** Smoothed frames per second of the render loop. */
+  fps: number;
+  part: DayPart;
+}
+
+export interface IslandView {
+  readonly part: DayPart;
+  setPart(part: DayPart): void;
+  cyclePart(): DayPart;
+  drag(dx: number, dy: number): void;
+  zoom(deltaY: number): void;
+  yawBy(degrees: number): void;
+  frame(nowMs: number): IslandStats;
+  dispose(): void;
+}
+
+export interface IslandOptions {
+  dims?: WorldDims;
+  seed?: number;
+  /** Device pixels per CSS pixel. Default min(devicePixelRatio, 2). */
+  pixelRatio?: number;
+}
+
+const srgbToLinear = (c: number): number => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+
+function setSrgb(v: THREE.Vector3, hex: string): void {
+  const [r, g, b] = parseColor(hex);
+  v.set(r / 255, g / 255, b / 255);
+}
+function setLinear(v: THREE.Vector3, hex: string): void {
+  const [r, g, b] = parseColor(hex);
+  v.set(srgbToLinear(r / 255), srgbToLinear(g / 255), srgbToLinear(b / 255));
+}
+
+export function createIslandView(canvas: HTMLCanvasElement, opts: IslandOptions = {}): IslandView {
+  const dims = opts.dims ?? ISLAND_DIMS;
+  const seed = opts.seed ?? 0x5eed;
+  const pixelRatio = opts.pixelRatio ?? Math.min(globalThis.devicePixelRatio || 1, 2);
+  const map = groundMapFor(dims);
+
+  const renderer = new THREE.WebGLRenderer({
+    canvas,
+    antialias: false,
+    alpha: false,
+    depth: true,
+    stencil: false,
+    powerPreference: 'high-performance',
+  });
+  renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
+  renderer.toneMapping = THREE.NoToneMapping;
+  renderer.autoClear = false;
+  renderer.setPixelRatio(pixelRatio);
+  renderer.setClearColor(parseInt(PALETTE.paper.slice(1), 16), 1);
+  renderer.info.autoReset = false;
+
+  const slots = new SlotTable();
+  const slotTex = new THREE.DataTexture(slots.data, SLOT_WIDTH, slots.rows, THREE.RGBAFormat, THREE.FloatType);
+  slotTex.magFilter = slotTex.minFilter = THREE.NearestFilter;
+  slotTex.generateMipmaps = false;
+  slotTex.colorSpace = THREE.NoColorSpace;
+  slotTex.needsUpdate = true;
+
+  const windData = new Uint8Array(32 * 32 * 4);
+  windData.fill(128);
+  for (let i = 3; i < windData.length; i += 4) windData[i] = 255;
+  const windTex = new THREE.DataTexture(windData, 32, 32, THREE.RGBAFormat, THREE.UnsignedByteType);
+  windTex.magFilter = windTex.minFilter = THREE.LinearFilter;
+  windTex.wrapS = windTex.wrapT = THREE.RepeatWrapping;
+  windTex.generateMipmaps = false;
+  windTex.colorSpace = THREE.NoColorSpace;
+  windTex.needsUpdate = true;
+
+  const noiseData = new Uint8Array(32 * 32 * 32 * 4);
+  for (let i = 0; i < noiseData.length; i++) noiseData[i] = hash(0x51a7, i) & 255;
+  const noiseTex = new THREE.Data3DTexture(noiseData, 32, 32, 32);
+  noiseTex.format = THREE.RGBAFormat;
+  noiseTex.magFilter = noiseTex.minFilter = THREE.LinearFilter;
+  noiseTex.wrapS = noiseTex.wrapT = noiseTex.wrapR = THREE.RepeatWrapping;
+  noiseTex.generateMipmaps = false;
+  noiseTex.colorSpace = THREE.NoColorSpace;
+  noiseTex.needsUpdate = true;
+
+  const groundSize = 1024;
+  const heightRT = new THREE.WebGLRenderTarget(groundSize, groundSize, {
+    minFilter: THREE.NearestFilter,
+    magFilter: THREE.NearestFilter,
+    depthBuffer: true,
+    stencilBuffer: false,
+    generateMipmaps: false,
+  });
+  heightRT.depthTexture = new THREE.DepthTexture(groundSize, groundSize, THREE.UnsignedIntType);
+  const shadeRT = new THREE.WebGLRenderTarget(groundSize / 2, groundSize / 2, {
+    type: THREE.UnsignedByteType,
+    format: THREE.RGBAFormat,
+    minFilter: THREE.LinearFilter,
+    magFilter: THREE.LinearFilter,
+    depthBuffer: false,
+    generateMipmaps: false,
+    colorSpace: THREE.NoColorSpace,
+  });
+
+  const v3 = (): { value: THREE.Vector3 } => ({ value: new THREE.Vector3() });
+  const surfaceUniforms = {
+    uSlots: { value: slotTex as THREE.Texture },
+    uWind: { value: windTex as THREE.Texture },
+    uTime: { value: 0 },
+    uSway: { value: LOOK.sway },
+    uZStep: { value: Z_STEP },
+    uZOrigin: v3(),
+    uZAxis: v3(),
+    uBulbCss: { value: 1 },
+    uFocal: { value: 1 },
+    uClip: { value: new THREE.Vector2(0.01, FOG_REACH) },
+    uLight: { value: new THREE.Vector3(...LIGHT) },
+    uSlab: { value: 3 },
+    uMapHalf: { value: new THREE.Vector2(dims.sizeX / 2, dims.sizeZ / 2) },
+    uPx: { value: pixelRatio },
+    uCss: { value: 1 },
+    uCamRight: v3(),
+    uCamUp: v3(),
+    uPencil: { value: LOOK.pencil },
+    uHatch: { value: LOOK.hatch },
+    uHatchSpacing: { value: LOOK.hatchSpacing },
+    uGlow: { value: 0 },
+    uInk: v3(),
+    uSand: v3(),
+    uDirt: v3(),
+    uSea: v3(),
+    uSeaDeep: v3(),
+    uShallow: v3(),
+    uFoam: v3(),
+    uSeaKeep: { value: new THREE.Vector3(1, 1, 1) },
+    uSeaY: { value: dims.seaY },
+    uWhite: v3(),
+    uTimber: v3(),
+    uLamp: v3(),
+    uFlowerA: v3(),
+    uFlowerB: v3(),
+    uFlowerC: v3(),
+    tHeight: { value: heightRT.depthTexture },
+    tShade: { value: shadeRT.texture },
+    uMap: { value: new THREE.Vector4(map.x0, map.z0, 1 / map.size, map.top) },
+    uMapRange: { value: map.range },
+    uGround: { value: LOOK.ground },
+    uSlope: { value: 1.25 },
+    uCast: { value: 0.55 },
+    uSeasonOn: { value: 0 },
+    uSeason: { value: new THREE.Vector4(0, 1, 0, 0) },
+    uTrees: { value: new THREE.Vector4() },
+    uSnow: { value: new THREE.Vector4() },
+    uWet: { value: new THREE.Vector4() },
+    uLeafRef: v3(),
+    uGrassRef: v3(),
+    uSpringGreen: v3(),
+    uSpringMix: { value: SEASON_LOOK.springMix },
+    uAutumnGrass: v3(),
+    uAutumnGrassMix: { value: SEASON_LOOK.autumnGrassMix },
+    uLeafA: v3(),
+    uLeafB: v3(),
+    uLeafC: v3(),
+    uLeafD: v3(),
+    uFrost: v3(),
+    uSnowCol: v3(),
+    uSnowShade: v3(),
+    uSnowEdge: { value: SEASON_LOOK.snowEdge },
+    uWetTint: v3(),
+    uIce: v3(),
+    uTwig: v3(),
+    uBlossomA: v3(),
+    uBlossomB: v3(),
+  };
+  const surfaceMaterial = new THREE.RawShaderMaterial({
+    glslVersion: THREE.GLSL3,
+    defines: { PERSP: 1 },
+    vertexShader: surfaceVertex,
+    fragmentShader: surfaceFragment,
+    uniforms: surfaceUniforms,
+  });
+  const heightMaterial = new THREE.RawShaderMaterial({
+    glslVersion: THREE.GLSL3,
+    vertexShader: heightVertex,
+    fragmentShader: heightFragment,
+    uniforms: {
+      uSlots: surfaceUniforms.uSlots,
+      uMap: surfaceUniforms.uMap,
+      uMapRange: surfaceUniforms.uMapRange,
+      uBare: { value: 0 },
+    },
+    side: THREE.DoubleSide,
+    colorWrite: false,
+  });
+  const toLight = Math.hypot(LIGHT[0], LIGHT[2]);
+  const shadeMaterial = new THREE.RawShaderMaterial({
+    glslVersion: THREE.GLSL3,
+    vertexShader: screenVertex,
+    fragmentShader: shadeFragment,
+    uniforms: {
+      tHeight: { value: heightRT.depthTexture },
+      uMap: surfaceUniforms.uMap,
+      uMapRange: surfaceUniforms.uMapRange,
+      uToLight: { value: new THREE.Vector2(LIGHT[0] / toLight, LIGHT[2] / toLight) },
+    },
+    depthTest: false,
+    depthWrite: false,
+  });
+
+  let town = makeTown(4, 4);
+  const skyUniforms = {
+    uPaper: v3(),
+    uInk: v3(),
+    uSeaWash: v3(),
+    uEye: v3(),
+    uRight: v3(),
+    uUp: v3(),
+    uForward: v3(),
+    uSlab: { value: new THREE.Vector4(dims.sizeX / 2, dims.sizeZ / 2, dims.sizeX / 2, dims.sizeZ / 2) },
+    uSeaY: { value: dims.seaY },
+    uPxAngle: { value: 0.01 },
+    uFlat: { value: 0 },
+    uShadowY: { value: -3.2 },
+    uShadow: { value: 0 },
+  };
+  const skyMaterial = new THREE.RawShaderMaterial({
+    glslVersion: THREE.GLSL3,
+    vertexShader: screenVertex,
+    fragmentShader: skyFragment,
+    uniforms: skyUniforms,
+    depthTest: false,
+    depthWrite: false,
+  });
+  const compositeUniforms = {
+    tColor: { value: town.color },
+    tId: { value: town.id },
+    tDepth: { value: town.depth },
+    tNoise: { value: noiseTex },
+    uOut: { value: new THREE.Vector2(1, 1) },
+    uPR: { value: pixelRatio },
+    uOrigin: { value: new THREE.Vector2() },
+    uTime: { value: 0 },
+    uEye: v3(),
+    uRight: v3(),
+    uUp: v3(),
+    uForward: v3(),
+    uNear: { value: 0.012 },
+    uCss: { value: 1 },
+    uThick: { value: LOOK.inkWidth },
+    uInner: { value: 1 },
+    uDepthRange: { value: FOG_REACH },
+    uDepthT: { value: LOOK.inkDepth },
+    uWeights: v3(),
+    uWobble: { value: LOOK.wobble },
+    uBoil: { value: LOOK.boil },
+    uPaperAmt: { value: LOOK.paper },
+    uInk: v3(),
+    uTint: v3(),
+    uLift: v3(),
+    uSat: { value: 1 },
+    uShadeTint: v3(),
+    uLightView: v3(),
+    uChroma: { value: 1 },
+    uContrast: { value: 1 },
+    uLampWarm: v3(),
+    uStar: v3(),
+    uGlow: { value: 0 },
+    uStars: { value: 0 },
+    uHalo: { value: LOOK.halo },
+    uFestive: { value: 0 },
+    uFog: { value: 0 },
+    uFogCol: v3(),
+    uFogY: { value: dims.seaY },
+    uFocal: { value: 1 },
+    uInkW: { value: new THREE.Vector4(LOOK.inkWidthFar, LOOK.inkWidth, LOOK.inkWidthInner, LOOK.inkDetailFar) },
+    uInkPx: { value: new THREE.Vector2(LOOK.inkFarPx, LOOK.inkNearPx) },
+    uMoon: { value: new THREE.Vector3(0.45, 0.42, -0.79).normalize() },
+    uFlat: { value: 0 },
+    uPaperFar: { value: new THREE.Vector2(FOG_REACH * 0.34, FOG_REACH * 0.88) },
+  };
+  const compositeMaterial = new THREE.RawShaderMaterial({
+    glslVersion: THREE.GLSL3,
+    defines: { PERSP: 1 },
+    vertexShader: screenVertex,
+    fragmentShader: compositeFragment,
+    uniforms: compositeUniforms,
+    depthTest: false,
+    depthWrite: false,
+  });
+
+  const screen = fullscreen();
+  const skyScene = new THREE.Scene();
+  skyScene.add(new THREE.Mesh(screen, skyMaterial));
+  const shadeScene = new THREE.Scene();
+  shadeScene.add(new THREE.Mesh(screen, shadeMaterial));
+  const postScene = new THREE.Scene();
+  postScene.add(new THREE.Mesh(screen, compositeMaterial));
+  const world = new THREE.Scene();
+  const postCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+  const mapCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+  const persp = new THREE.PerspectiveCamera(40, 1, 0.012, FOG_REACH);
+  persp.matrixAutoUpdate = false;
+
+  const heights = islandHeights(seed, dims);
+  const sites = treeSites(seed, heights, dims);
+  const treeSet = new Set(sites.map((s) => s.x + s.z * dims.sizeX));
+  const byChunk = new Map<string, ReturnType<typeof pineMesh>[]>();
+  for (const site of sites) {
+    const cx = Math.floor(site.x / dims.chunk);
+    const cz = Math.floor(site.z / dims.chunk);
+    const key = `${cx},${cz}`;
+    const y = heights[site.x + site.z * dims.sizeX]! * dims.cellH;
+    const scale = 0.85 + (hash(seed, site.x, site.z, 9) % 50) / 100;
+    const list = byChunk.get(key) ?? [];
+    list.push(pineMesh(site.x, site.z, y, scale));
+    byChunk.set(key, list);
+  }
+  const spot = lookout(heights, dims);
+  const hx = spot.x;
+  const hz = spot.z;
+  const hearthY = spot.level * dims.cellH;
+  const hearthKey = `${Math.floor(hx / dims.chunk)},${Math.floor(hz / dims.chunk)}`;
+  const hearthList = byChunk.get(hearthKey) ?? [];
+  hearthList.push(hearthMesh(hx + 0.5, hz + 0.5, hearthY));
+  byChunk.set(hearthKey, hearthList);
+
+  const draws: { mesh: PoolMesh; sphere: ChunkSphere }[] = [];
+  const { chunksX, chunksZ } = chunksAcross(dims);
+  const dummy = new THREE.MeshBasicMaterial();
+  for (let cz = 0; cz < chunksZ; cz++) {
+    for (let cx = 0; cx < chunksX; cx++) {
+      const built = chunkMesh(seed, heights, dims, cx, cz, treeSet);
+      const extra = byChunk.get(`${cx},${cz}`) ?? [];
+      const mesh = extra.length > 0 ? mergeMeshes([built.mesh, ...extra]) : built.mesh;
+      const bounds = meshBounds(mesh);
+      const center: [number, number, number] = [
+        (bounds.min[0] + bounds.max[0]) / 2,
+        (bounds.min[1] + bounds.max[1]) / 2,
+        (bounds.min[2] + bounds.max[2]) / 2,
+      ];
+      const radius = Math.hypot(bounds.max[0] - bounds.min[0], bounds.max[1] - bounds.min[1], bounds.max[2] - bounds.min[2]) / 2 + 1.5;
+      const pool = new PoolMesh(surfaceMaterial, dummy, true);
+      pool.pool.put(`${cx},${cz}`, 1, mesh);
+      world.add(pool.mesh);
+      pool.sync();
+      draws.push({ mesh: pool, sphere: { id: `${cx},${cz}`, center, radius } });
+    }
+  }
+
+  setLinear(surfaceUniforms.uInk.value, PALETTE.ink);
+  setLinear(surfaceUniforms.uSand.value, PALETTE.sand);
+  setLinear(surfaceUniforms.uDirt.value, PALETTE.dirt);
+  setLinear(surfaceUniforms.uSea.value, PALETTE.sea);
+  setLinear(surfaceUniforms.uSeaDeep.value, PALETTE.seaDeep);
+  setLinear(surfaceUniforms.uShallow.value, PALETTE.shallow);
+  setLinear(surfaceUniforms.uFoam.value, PALETTE.foam);
+  setLinear(surfaceUniforms.uWhite.value, PALETTE.white);
+  setLinear(surfaceUniforms.uTimber.value, PALETTE.trunk);
+  setLinear(surfaceUniforms.uLamp.value, GRADE.lamp);
+  setLinear(surfaceUniforms.uFlowerA.value, PALETTE.white);
+  setLinear(surfaceUniforms.uFlowerB.value, PALETTE.yellow);
+  setLinear(surfaceUniforms.uFlowerC.value, PALETTE.pink);
+  setLinear(surfaceUniforms.uLeafRef.value, PALETTE.leaf);
+  setLinear(surfaceUniforms.uGrassRef.value, PALETTE.grass);
+  setLinear(surfaceUniforms.uSpringGreen.value, SEASON_LOOK.springGreen);
+  setLinear(surfaceUniforms.uAutumnGrass.value, SEASON_LOOK.autumnGrass);
+  setLinear(surfaceUniforms.uLeafA.value, SEASON_LOOK.leafYellow);
+  setLinear(surfaceUniforms.uLeafB.value, SEASON_LOOK.leafOrange);
+  setLinear(surfaceUniforms.uLeafC.value, SEASON_LOOK.leafRusset);
+  setLinear(surfaceUniforms.uLeafD.value, SEASON_LOOK.leafBrown);
+  setLinear(surfaceUniforms.uFrost.value, SEASON_LOOK.frost);
+  setLinear(surfaceUniforms.uSnowCol.value, SEASON_LOOK.snow);
+  setLinear(surfaceUniforms.uSnowShade.value, SEASON_LOOK.snowShade);
+  setLinear(surfaceUniforms.uWetTint.value, SEASON_LOOK.wet);
+  setLinear(surfaceUniforms.uIce.value, SEASON_LOOK.ice);
+  setLinear(surfaceUniforms.uTwig.value, SEASON_LOOK.twig);
+  setLinear(surfaceUniforms.uBlossomA.value, PALETTE.white);
+  setLinear(surfaceUniforms.uBlossomB.value, PALETTE.pink);
+  setSrgb(compositeUniforms.uLampWarm.value, GRADE.lampWarm);
+  setSrgb(compositeUniforms.uStar.value, GRADE.star);
+  setSrgb(skyUniforms.uSeaWash.value, PALETTE.sea);
+
+  let part: DayPart = 'day';
+  // Yaw 180 looks south, toward the shore the lookout was walked to.
+  let follow: FollowState = createFollow([hx + 0.5, hearthY + 0.6, hz + 0.5], { yaw: 180, pitch: 42 });
+  let width = 0;
+  let height = 0;
+  let fps = 0;
+  let lastMs = 0;
+  let grounded = false;
+  const spheres = draws.map((d) => d.sphere);
+
+  const resize = (): void => {
+    const w = Math.max(1, canvas.clientWidth || canvas.width || 1);
+    const h = Math.max(1, canvas.clientHeight || canvas.height || 1);
+    if (w === width && h === height) return;
+    width = w;
+    height = h;
+    renderer.setSize(w, h, false);
+    const dw = Math.max(1, Math.round(w * pixelRatio));
+    const dh = Math.max(1, Math.round(h * pixelRatio));
+    disposeTown(town);
+    town = makeTown(dw, dh);
+    compositeUniforms.tColor.value = town.color;
+    compositeUniforms.tId.value = town.id;
+    compositeUniforms.tDepth.value = town.depth;
+  };
+
+  const paintGround = (): void => {
+    for (const d of draws) d.mesh.mesh.visible = true;
+    world.overrideMaterial = heightMaterial;
+    renderer.setRenderTarget(heightRT);
+    renderer.clear(true, true, false);
+    renderer.render(world, mapCamera);
+    world.overrideMaterial = null;
+    renderer.setRenderTarget(shadeRT);
+    renderer.render(shadeScene, postCamera);
+    grounded = true;
+  };
+
+  return {
+    get part() {
+      return part;
+    },
+    setPart(next) {
+      part = next;
+    },
+    cyclePart() {
+      part = PARTS[(PARTS.indexOf(part) + 1) % PARTS.length]!;
+      return part;
+    },
+    drag(dx, dy) {
+      follow = dragFollow(follow, dx, dy);
+    },
+    zoom(deltaY) {
+      follow = zoomFollow(follow, deltaY);
+    },
+    yawBy(degrees) {
+      follow = { ...follow, yaw: follow.yaw + degrees };
+    },
+    frame(nowMs) {
+      resize();
+      const dt = lastMs === 0 ? 0 : Math.min(0.1, (nowMs - lastMs) / 1000);
+      lastMs = nowMs;
+      if (dt > 0) fps = fps === 0 ? 1 / dt : fps * 0.9 + (0.1 / dt);
+      follow = stepFollow(follow, dt);
+      const seconds = nowMs / 1000;
+      const pose = followPose(follow);
+      const eye = eyeFrame(pose, width, height, { center: [...pose.eye], reach: FOG_REACH });
+      const chosen = new Set(selectChunks(spheres, eye, FOG_REACH).map((s) => s.id));
+      for (const d of draws) d.mesh.mesh.visible = chosen.has(d.sphere.id);
+
+      applyEye(persp, eye, width, height);
+      const phases = partPhases();
+      const grade = seasonGrade(gradeAt(timeAt(phases[part].mid, seconds)), seasonFrame(SUMMER, CLEAR));
+      const paper = paperOf(seasonFrame(SUMMER, CLEAR));
+      const su = surfaceUniforms;
+      su.uTime.value = seconds;
+      su.uSway.value = LOOK.sway;
+      su.uPx.value = pixelRatio;
+      su.uFocal.value = eye.focal;
+      su.uClip.value.set(eye.near, eye.far);
+      su.uZStep.value = Z_STEP;
+      su.uZOrigin.value.set(eye.eye[0], eye.eye[1], eye.eye[2]);
+      su.uZAxis.value.set(eye.forward[0], eye.forward[1], eye.forward[2]);
+      su.uCamRight.value.set(eye.right[0], eye.right[1], eye.right[2]);
+      su.uCamUp.value.set(eye.up[0], eye.up[1], eye.up[2]);
+      su.uPencil.value = LOOK.pencil;
+      su.uHatch.value = LOOK.hatch;
+      su.uHatchSpacing.value = LOOK.hatchSpacing;
+      su.uGlow.value = grade.glow;
+      su.uSlope.value = grade.slope;
+      su.uCast.value = grade.cast;
+      const warm = Math.min(1, Math.max(0, (grade.tint[0] - grade.tint[2]) * 4));
+      const low = Math.min(grade.tint[0], grade.tint[1], grade.tint[2]);
+      const keep = (channel: number): number => 1 + warm * ((low / Math.max(1e-3, grade.tint[channel]!)) ** (LOOK.seaKeep * 2.2) - 1);
+      su.uSeaKeep.value.set(keep(0) * grade.sea, keep(1) * grade.sea, keep(2) * grade.sea);
+
+      skyUniforms.uPaper.value.set(paper[0], paper[1], paper[2]);
+      skyUniforms.uInk.value.set(grade.ink[0], grade.ink[1], grade.ink[2]);
+      skyUniforms.uEye.value.set(eye.eye[0], eye.eye[1], eye.eye[2]);
+      skyUniforms.uRight.value.set(eye.right[0] * eye.tanX, eye.right[1] * eye.tanX, eye.right[2] * eye.tanX);
+      skyUniforms.uUp.value.set(eye.up[0] * eye.tanY, eye.up[1] * eye.tanY, eye.up[2] * eye.tanY);
+      skyUniforms.uForward.value.set(eye.forward[0], eye.forward[1], eye.forward[2]);
+      skyUniforms.uPxAngle.value = 1 / eye.focal;
+      skyUniforms.uFlat.value = eye.flat;
+
+      const cu = compositeUniforms;
+      cu.uOut.value.set(town.draw.width, town.draw.height);
+      cu.uPR.value = pixelRatio;
+      cu.uTime.value = seconds;
+      cu.uEye.value.copy(skyUniforms.uEye.value);
+      cu.uRight.value.copy(skyUniforms.uRight.value);
+      cu.uUp.value.copy(skyUniforms.uUp.value);
+      cu.uForward.value.copy(skyUniforms.uForward.value);
+      cu.uNear.value = eye.near;
+      cu.uDepthRange.value = eye.far - eye.near;
+      cu.uFocal.value = eye.focal;
+      cu.uFlat.value = eye.flat;
+      cu.uDepthT.value = LOOK.inkDepth;
+      cu.uWeights.value.set(LOOK.inkSilhouette, LOOK.inkSeam, LOOK.inkCrease);
+      cu.uWobble.value = LOOK.wobble;
+      cu.uPaperAmt.value = LOOK.paper;
+      cu.uInk.value.set(grade.ink[0], grade.ink[1], grade.ink[2]);
+      cu.uTint.value.set(grade.tint[0], grade.tint[1], grade.tint[2]);
+      cu.uLift.value.set(grade.lift[0], grade.lift[1], grade.lift[2]);
+      cu.uSat.value = grade.sat;
+      cu.uShadeTint.value.set(grade.shade[0], grade.shade[1], grade.shade[2]);
+      cu.uChroma.value = grade.chroma;
+      cu.uContrast.value = grade.contrast;
+      cu.uGlow.value = grade.glow;
+      cu.uStars.value = grade.stars;
+      const dotL = (a: readonly [number, number, number]): number => a[0] * LIGHT[0] + a[1] * LIGHT[1] + a[2] * LIGHT[2];
+      cu.uLightView.value.set(dotL(eye.right), dotL(eye.up), -dotL(eye.forward));
+      cu.uFogCol.value.set(
+        paper[0] * grade.tint[0] + grade.lift[0],
+        paper[1] * grade.tint[1] + grade.lift[1],
+        paper[2] * grade.tint[2] + grade.lift[2],
+      );
+
+      if (!grounded) paintGround();
+      for (const d of draws) d.mesh.mesh.visible = chosen.has(d.sphere.id);
+
+      renderer.info.reset();
+      renderer.setRenderTarget(town.draw);
+      renderer.clear(true, true, false);
+      renderer.render(skyScene, persp);
+      renderer.render(world, persp);
+      renderer.setRenderTarget(null);
+      renderer.render(postScene, postCamera);
+
+      return { visibleChunks: chosen.size, chunkTotal: draws.length, fps, part };
+    },
+    dispose() {
+      for (const d of draws) d.mesh.dispose();
+      disposeTown(town);
+      heightRT.dispose();
+      shadeRT.dispose();
+      slotTex.dispose();
+      windTex.dispose();
+      noiseTex.dispose();
+      surfaceMaterial.dispose();
+      heightMaterial.dispose();
+      shadeMaterial.dispose();
+      skyMaterial.dispose();
+      compositeMaterial.dispose();
+      dummy.dispose();
+      renderer.dispose();
+    },
+  };
+
+  function makeTown(w: number, h: number): { draw: THREE.WebGLRenderTarget; color: THREE.Texture; id: THREE.Texture; depth: THREE.DepthTexture } {
+    const draw = new THREE.WebGLRenderTarget(w, h, {
+      count: 2,
+      type: THREE.UnsignedByteType,
+      format: THREE.RGBAFormat,
+      minFilter: THREE.NearestFilter,
+      magFilter: THREE.NearestFilter,
+      generateMipmaps: false,
+      depthBuffer: true,
+      stencilBuffer: false,
+      colorSpace: THREE.NoColorSpace,
+    });
+    const depth = new THREE.DepthTexture(w, h, THREE.UnsignedIntType);
+    draw.depthTexture = depth;
+    draw.textures[0]!.minFilter = draw.textures[0]!.magFilter = THREE.LinearFilter;
+    draw.textures[1]!.minFilter = draw.textures[1]!.magFilter = THREE.NearestFilter;
+    return { draw, color: draw.textures[0]!, id: draw.textures[1]!, depth };
+  }
+  function disposeTown(t: { draw: THREE.WebGLRenderTarget; depth: THREE.DepthTexture }): void {
+    t.depth.dispose();
+    t.draw.dispose();
+  }
+}
+
+function fullscreen(): THREE.BufferGeometry {
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3));
+  return g;
+}
+
+function applyEye(camera: THREE.PerspectiveCamera, f: ReturnType<typeof eyeFrame>, width: number, height: number): void {
+  camera.fov = (Math.atan(f.tanY) * 2 * 180) / Math.PI;
+  camera.aspect = width / Math.max(1, height);
+  camera.near = f.near;
+  camera.far = f.far;
+  camera.updateProjectionMatrix();
+  const r = f.right;
+  const u = f.up;
+  const fw = f.forward;
+  const e = f.eye;
+  camera.matrix.set(r[0], u[0], -fw[0], e[0], r[1], u[1], -fw[1], e[1], r[2], u[2], -fw[2], e[2], 0, 0, 0, 1);
+  camera.matrixWorldNeedsUpdate = true;
+  camera.updateMatrixWorld(true);
+}

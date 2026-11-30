@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>炉火岛</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect fill='%23f2ede3' width='16' height='16'/%3E%3Cpath d='M8 3l4 9H4z' fill='%239bcd76' stroke='%233a2f2a'/%3E%3C/svg%3E" />
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <canvas id="view"></canvas>
+    <div id="hud">
+      <p class="title">炉火岛</p>
+      <button id="cycle" type="button">昼夜</button>
+      <p id="readout"></p>
+      <p class="hint">右键拖动转镜头，滚轮远近。松手位移很小的右键暂不做事。</p>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
