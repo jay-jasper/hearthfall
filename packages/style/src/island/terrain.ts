@@ -238,7 +238,7 @@ function blossom(e: Emit, x: number, y: number, z: number, size: number): void {
 }
 
 function tuft(e: Emit, x: number, y: number, z: number, seed: number, flowers = true): number {
-  const count = 22;
+  const count = 16;
   const shades: readonly (readonly [number, number, number])[] = [
     [104, 170, 76], [120, 183, 79], [137, 196, 87], [151, 204, 91],
   ];
@@ -249,13 +249,23 @@ function tuft(e: Emit, x: number, y: number, z: number, seed: number, flowers = 
   let top = y;
   for (let i = 0; i < count; i++) {
     const r = hash(seed, i, 31);
-    const spread = (i / (count - 1) - 0.5) * 2.45 + (((r >>> 4) % 100) / 100 - 0.5) * 0.24;
+    // A full clump: blades all the way round, the taller ones in the middle, leaning out.
+    const spread = (i / count) * Math.PI * 2 + (((r >>> 4) % 100) / 100 - 0.5) * 0.5;
     const angle = fan + spread;
-    const height = 0.36 + ((r >>> 8) % 145) / 1000;
-    const width = 0.032 + ((r >>> 18) % 24) / 1000;
-    blade(e, x + (Math.cos(angle) * 0.02), y, z + (Math.sin(angle) * 0.02), height, width, angle, shades[i % shades.length]!, tips[i % tips.length]!);
+    const inner = i % 3 === 0;
+    const height = (inner ? 0.55 : 0.38) + ((r >>> 8) % 170) / 1000;
+    const width = 0.06 + ((r >>> 18) % 32) / 1000;
+    const foot = inner ? 0.015 : 0.045;
+    blade(e, x + Math.sin(angle) * foot, y, z + Math.cos(angle) * foot, height, width, angle, shades[i % shades.length]!, tips[i % tips.length]!);
     top = Math.max(top, y + height);
-    if (flowers && i === 0 && hash(seed, 77) % 3 === 0) blossom(e, x + Math.cos(angle) * 0.12, y + height * 0.84, z + Math.sin(angle) * 0.12, 0.028);
+  }
+  // About a third of the clumps carry two or three little white flowers on short stems.
+  if (flowers && hash(seed, 77) % 3 === 0) {
+    const n = 2 + (hash(seed, 78) % 2);
+    for (let k = 0; k < n; k++) {
+      const a = fan + (k / n) * Math.PI * 2 + 0.4;
+      blossom(e, x + Math.sin(a) * 0.13, y + 0.4 + k * 0.05, z + Math.cos(a) * 0.13, 0.06);
+    }
   }
   return top;
 }
@@ -574,7 +584,7 @@ export function chunkMesh(
         grow(a[0], a[1], a[2]);
         grow(c[0], c[1], c[2]);
       }
-      if (h >= 2 && !trees.has(x + z * dims.sizeX) && !tuftCells.has(x + z * dims.sizeX) && hash(seed, x, z, 11) % 10 === 0) {
+      if (h >= 2 && !trees.has(x + z * dims.sizeX) && !tuftCells.has(x + z * dims.sizeX) && hash(seed, x, z, 11) % 4 === 0) {
         const gx = x + 0.35 + ((hash(seed, x, z, 12) % 40) / 100);
         const gz = z + 0.35 + ((hash(seed, x, z, 13) % 40) / 100);
         const gy = renderHeightAt(heights, dims, gx, gz);

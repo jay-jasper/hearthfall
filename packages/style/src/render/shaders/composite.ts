@@ -332,7 +332,11 @@ float depthEdgeAt(vec2 uv, vec2 px){
   vec4 sa = texelFetch(tId, c + ivec2(o.x, 0), 0), sb = texelFetch(tId, c - ivec2(o.x, 0), 0);
   vec4 sc = texelFetch(tId, c + ivec2(0, o.y), 0), sd = texelFetch(tId, c - ivec2(0, o.y), 0);
   float allSoft = softInk(s0) * softInk(sa) * softInk(sb) * softInk(sc) * softInk(sd);
-  return smoothstep(uDepthT, uDepthT * 2.0, jump) * drawn * WEIGHTS.x * (1.0 - allSoft);
+  // Grass blades (and 小灯's inner details) share ink id 65533: a blade is only a few pixels wide, so
+  // a full outline on it reads as a dark scrap. Its own pixels skip the silhouette; the ground side
+  // of the jump still draws a fine line round the clump.
+  float blade = softInk(s0) * (1.0 - step(0.5, abs(s0.w * 255.0 - 253.0)));
+  return smoothstep(uDepthT, uDepthT * 2.0, jump) * drawn * WEIGHTS.x * (1.0 - allSoft) * (1.0 - 0.85 * blade);
 }
 
 // Four rotated sub-samples, a pixel's width apart: cheap anti-aliasing for the ink. With fewer (there
