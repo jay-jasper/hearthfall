@@ -201,6 +201,8 @@ uniform vec3 uZOrigin;    // the eye
 #endif
 
 uniform vec3 uLight;
+uniform vec3 uFirePos;
+uniform float uFirePower;
 uniform float uSlab;      // the slab's corner radius: the map's edge is a rounded square
 uniform vec2 uMapHalf;    // half the map in columns (sizeX/2, sizeZ/2); was hard-coded 24
 uniform float uTime;
@@ -948,6 +950,13 @@ void main(){
       float on = uGlow * vParams.x;
       col = mix(col, base * 1.04, on);
       glow = on;
+    } else if (pat == 29) {
+      // ── campfire: steady warm body, with a small fast flicker in pigment and emission.
+      hatchable = 0.0;
+      float flicker = 0.84 + 0.09 * sin(uTime * 11.0 + vW.x * 9.0) + 0.07 * sin(uTime * 16.0 + vW.z * 13.0);
+      float emit = clamp(0.68 + uGlow * 0.32, 0.0, 1.0) * flicker;
+      col = mix(shade(base, s), base * (1.06 + uGlow * 0.62) * flicker, 0.75 + uGlow * 0.25);
+      glow = emit;
     } else if (pat == 11) {
       // water on a side face (a fall, a basin wall): falling streaks
       hatchable = 0.0;
@@ -977,6 +986,15 @@ void main(){
     }
     col *= 1.0 - uHatch * hatchable * amount * 0.17;
     col = mix(col, uInk, clamp(pen * uPencil, 0.0, 1.0));
+
+    // A small warm point light gives the hearth a pool of light on ground, props, and 小灯.
+    vec3 toFire = uFirePos - vW;
+    float fireDistance = length(toFire);
+    float falloff = 1.0 - smoothstep(0.15, 6.4, fireDistance);
+    float faceFire = 0.36 + 0.64 * max(dot(n, toFire / max(fireDistance, 0.001)), 0.0);
+    float fire = pow(falloff, 1.25) * uFirePower * faceFire;
+    col = col * (1.0 + fire * vec3(0.52, 0.2, 0.035)) + fire * vec3(0.12, 0.036, 0.004);
+    glow = max(glow, fire * 0.15);
   }
 
 #ifdef RIM

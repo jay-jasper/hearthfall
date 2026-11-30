@@ -12,7 +12,7 @@ export const FOLLOW_FOV = 40;
 export const PITCH_MIN = 35;
 export const PITCH_MAX = 60;
 /** Distance from the look-at point, world units. */
-export const DIST_MIN = 10;
+export const DIST_MIN = 2.6;
 export const DIST_MAX = 16;
 export const DIST_DEFAULT = 12;
 /** Degrees of yaw (or depression) per CSS pixel of drag. */
@@ -38,6 +38,12 @@ export interface FollowState {
   target: [number, number, number];
   goal: [number, number, number];
   velocity: [number, number, number];
+}
+
+export interface FollowCameraSettings {
+  yaw?: number;
+  pitch?: number;
+  distance?: number;
 }
 
 export function createFollow(goal: Vec3, opts: { yaw?: number; pitch?: number; distance?: number } = {}): FollowState {
@@ -68,6 +74,16 @@ export function dragFollow(state: FollowState, dx: number, dy: number): FollowSt
 export function zoomFollow(state: FollowState, deltaY: number): FollowState {
   const distance = clamp(state.distance * Math.exp(deltaY * 0.0011), DIST_MIN, DIST_MAX);
   return { ...state, distance };
+}
+
+/** Set an orbit pose directly (used by the dev capture hook); the live camera keeps its limits. */
+export function setFollowCamera(state: FollowState, pose: FollowCameraSettings): FollowState {
+  return {
+    ...state,
+    yaw: pose.yaw ?? state.yaw,
+    pitch: clamp(pose.pitch ?? state.pitch, PITCH_MIN, PITCH_MAX),
+    distance: clamp(pose.distance ?? state.distance, DIST_MIN, DIST_MAX),
+  };
 }
 
 /** Critically damped step of the look-at point toward `goal`. `dt` ≤ 0 snaps. */

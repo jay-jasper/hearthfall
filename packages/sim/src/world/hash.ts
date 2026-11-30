@@ -9,7 +9,7 @@ export function worldHash(world: World): number {
     h = Math.imul(h ^ world.height[i]! ^ (world.biome[i]! << 3) ^ (world.water[i]! << 6), 16777619) >>> 0;
   }
   for (const prop of world.props) {
-    h = hash(h, prop.id, prop.kind, Math.round(prop.x * 100), Math.round(prop.z * 100)) >>> 0;
+    h = hash(h, prop.id, prop.kind, prop.species ?? '', Math.round(prop.x * 100), Math.round(prop.z * 100)) >>> 0;
   }
   h = hash(
     h,

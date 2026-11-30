@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import { ISLAND_DIMS } from '@/core/dims';
-import { chunkCount, chunkMesh, heightFingerprint, islandHeights, lookout, treeSites } from './terrain';
+import { chunkCount, chunkMesh, heightFingerprint, islandHeights, lookout, renderHeightAt, treeSites } from './terrain';
 
 describe('placeholder island', () => {
   test('the same seed builds the same 160×160 heights, with sea at the corner and land in the middle', () => {
@@ -21,6 +21,24 @@ describe('placeholder island', () => {
     const a = islandHeights(1, ISLAND_DIMS);
     const b = islandHeights(2, ISLAND_DIMS);
     expect(heightFingerprint(a)).not.toBe(heightFingerprint(b));
+  });
+
+  test('render heights soften a one-level gameplay terrace without changing the height map', () => {
+    const heights = islandHeights(0x5eed, ISLAND_DIMS);
+    let softened = false;
+    for (let z = 2; z < 158 && !softened; z++) {
+      for (let x = 2; x < 157; x++) {
+        const a = heights[x + z * 160]!;
+        const b = heights[x + 1 + z * 160]!;
+        if (a === 0 || b === 0 || Math.abs(a - b) !== 1) continue;
+        const y0 = renderHeightAt(heights, ISLAND_DIMS, x + 0.5, z + 0.5);
+        const y1 = renderHeightAt(heights, ISLAND_DIMS, x + 1.5, z + 0.5);
+        expect(Math.abs(y0 - y1)).toBeLessThan(ISLAND_DIMS.cellH * 0.8);
+        softened = true;
+        break;
+      }
+    }
+    expect(softened).toBe(true);
   });
 
   test('chunks cover the island and a corner chunk is mostly water', () => {

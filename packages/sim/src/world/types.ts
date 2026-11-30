@@ -7,7 +7,7 @@ export const BIOME = {
 } as const;
 
 export type BiomeId = (typeof BIOME)[keyof typeof BIOME];
-export type PropKind = 'tree' | 'rock' | 'grass';
+export type PropKind = 'tree' | 'rock' | 'grass' | 'berry';
 
 export interface Prop {
   id: number;
@@ -17,6 +17,8 @@ export interface Prop {
   z: number;
   /** Collision radius. Grass is 0: you walk through it. */
   radius: number;
+  /** Visual species for the shared tree resource kind. */
+  species?: 'broadleaf' | 'pine';
 }
 
 export interface PlayerState {

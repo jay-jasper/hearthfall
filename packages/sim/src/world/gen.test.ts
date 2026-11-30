@@ -14,26 +14,25 @@ describe('island generation', () => {
     expect(a.height.length).toBe(160 * 160);
     expect(a.player.x).toBeGreaterThan(1);
     // Locked fingerprint of seed 0x5eed at generation. Update only on purpose.
-    expect(worldHash(a)).toBe(307111904);
+    expect(worldHash(a)).toBe(1846685995);
   });
 
   test('a different seed is a different island', () => {
     expect(worldHash(createWorld(1))).not.toBe(worldHash(createWorld(2)));
   });
 
-  test('twenty seeds each have a legal spawn with a tree, a rock, and grass nearby', () => {
+  test('twenty seeds each have a legal coastal spawn with trees, a rock, grass, and berries nearby', () => {
     for (let seed = 1; seed <= 20; seed++) {
       const world = createWorld(seed);
       const spawnX = Math.floor(world.player.x);
       const spawnZ = Math.floor(world.player.z);
       const i = spawnX + spawnZ * world.sizeX;
       expect(world.water[i], `seed ${seed} spawn in water`).toBe(0);
-      expect(world.coast[i], `seed ${seed} spawn too close to water`).toBeGreaterThanOrEqual(3);
+      expect(world.coast[i], `seed ${seed} spawn too close to water`).toBeGreaterThanOrEqual(6);
       expect(world.height[i]! >= 1, `seed ${seed} spawn height`).toBe(true);
-      for (const kind of ['tree', 'rock', 'grass'] as const) {
-        const near = world.props.some(
-          (prop) => prop.kind === kind && Math.max(Math.abs(prop.x - world.player.x), Math.abs(prop.z - world.player.z)) <= 8,
-        );
+      expect(world.props.some((prop) => (prop.kind === 'tree' || prop.kind === 'rock') && Math.hypot(prop.x - world.player.x, prop.z - world.player.z) < 4.2), `seed ${seed} spawn clearing`).toBe(false);
+      for (const kind of ['tree', 'rock', 'grass', 'berry'] as const) {
+        const near = world.props.some((prop) => prop.kind === kind && Math.max(Math.abs(prop.x - world.player.x), Math.abs(prop.z - world.player.z)) <= 8);
         expect(near, `seed ${seed} missing ${kind}`).toBe(true);
       }
       const counts = countProps(world);
@@ -43,6 +42,8 @@ describe('island generation', () => {
       expect(counts.rocks).toBeLessThan(700);
       expect(counts.grass).toBeGreaterThan(200);
       expect(counts.grass).toBeLessThan(8000);
+      expect(counts.berries).toBeGreaterThan(0);
+      expect(counts.berries).toBeLessThan(300);
     }
   });
 });
@@ -89,6 +90,23 @@ describe('movement', () => {
     const world = createWorld(7);
     const cx = world.sizeX / 2;
     const cz = world.sizeZ / 2;
+    // Spawn now begins near the southern beach; start the lap on its intended inland ring.
+    const ring = 30;
+    let start = -1;
+    for (let i = 0; i < world.height.length; i++) {
+      const x = i % world.sizeX;
+      const z = (i / world.sizeX) | 0;
+      const r = Math.hypot(x + 0.5 - cx, z + 0.5 - cz);
+      if (r >= ring - 2 && r <= ring + 2 && world.height[i]! > 0 && !world.water[i]) {
+        world.player.x = x + 0.5;
+        world.player.z = z + 0.5;
+        if (!hitsProp(world, world.player.x, world.player.z)) {
+          start = i;
+          break;
+        }
+      }
+    }
+    expect(start).toBeGreaterThanOrEqual(0);
     const stride = WALK_SPEED * 0.05;
     let travelled = 0;
     let angle0 = Math.atan2(world.player.z - cz, world.player.x - cx);
@@ -100,7 +118,7 @@ describe('movement', () => {
       // Clockwise tangent, plus a pull toward a ring that sits inland of the coast.
       const tx = dz / radial;
       const tz = -dx / radial;
-      const pull = Math.min(1, Math.max(-1, (38 - radial) * 0.15));
+      const pull = Math.min(1, Math.max(-1, (ring - radial) * 0.15));
       const aimX = tx + (dx / radial) * pull;
       const aimZ = tz + (dz / radial) * pull;
       const base = Math.atan2(aimX, aimZ);
@@ -159,6 +177,7 @@ describe('camera intent and picking', () => {
     const hit = pickWorld(world, { ox: tree.x, oy: 1.2, oz: tree.z - 3, dx: 0, dy: 0, dz: 1 });
     expect(hit?.kind).toBe('tree');
     expect(hit?.id).toBe(tree.id);
+    expect(hit?.species).toBe(tree.species);
     expect(blocksSegment(tree.x, 2, tree.z - 4, tree.x, 1, tree.z + 1, tree.x, tree.z, 0.9, 0, 2.5)).toBe(true);
     expect(blocksSegment(tree.x + 5, 2, tree.z, tree.x + 5, 1, tree.z + 4, tree.x, tree.z, 0.9, 0, 2.5)).toBe(false);
   });

@@ -14,10 +14,19 @@ import {
   type DayPart,
   type PickHit,
 } from '@hearthfall/sim';
-import { CELL_H, DRAG_THRESHOLD_PX, createIslandView } from '@hearthfall/style';
+import { CELL_H, DRAG_THRESHOLD_PX, createIslandView, type IslandCameraSettings } from '@hearthfall/style';
+
+declare global {
+  interface Window {
+    __hf?: {
+      setCamera(pose: IslandCameraSettings): void;
+      setDayPart(part: DayPart): void;
+    };
+  }
+}
 
 const PART: Record<DayPart, string> = { day: '白天', dusk: '黄昏', night: '夜晚', dawn: '黎明' };
-const PICK: Record<PickHit['kind'], string> = { player: '小灯', tree: '松树', rock: '石堆', grass: '草丛' };
+const PICK: Record<PickHit['kind'], string> = { player: '小灯', tree: '树', rock: '石堆', grass: '草丛', berry: '浆果丛' };
 const ORDER: DayPart[] = ['day', 'dusk', 'night', 'dawn'];
 
 const canvas = document.querySelector<HTMLCanvasElement>('#view');
@@ -32,9 +41,18 @@ const view = createIslandView(canvas, {
   content: {
     heights: world.height,
     spawn: { x: world.player.x, z: world.player.z },
-    props: world.props.map((prop) => ({ id: prop.id, kind: prop.kind, x: prop.x, z: prop.z })),
+    props: world.props.map((prop) => ({ id: prop.id, kind: prop.kind, x: prop.x, z: prop.z, ...(prop.species ? { species: prop.species } : {}) })),
   },
 });
+
+if (import.meta.env.DEV) {
+  window.__hf = {
+    setCamera: (pose) => view.setCamera(pose),
+    setDayPart: (part) => {
+      world.time = partMiddle(Math.floor(world.time / DAY_SECONDS), part);
+    },
+  };
+}
 
 const keys = new Set<string>();
 window.addEventListener('keydown', (event) => {
@@ -122,7 +140,10 @@ const frame = (now: number): void => {
 
   const stats = view.frame(now);
   const face = clockFace(world.time);
-  const who = selected ? ` · 选中${PICK[selected.kind]}` : '';
+  const pickedName = selected?.kind === 'tree'
+    ? selected.species === 'broadleaf' ? '阔叶树' : selected.species === 'pine' ? '松树' : '树'
+    : selected ? PICK[selected.kind] : '';
+  const who = selected ? ` · 选中${pickedName}` : '';
   const rate = stats.fps > 0 ? `${Math.round(stats.fps)} fps` : '…';
   readout.textContent = `第${face.day}天 ${pad(face.hour)}:${pad(face.minute)} · ${PART[face.part]} · 小灯 · 分块 ${stats.visibleChunks}/${stats.builtChunks}${who} · 几何 ${Math.round(stats.bootMs)}ms · ${rate}`;
   button.textContent = `昼夜：${PART[face.part]}`;

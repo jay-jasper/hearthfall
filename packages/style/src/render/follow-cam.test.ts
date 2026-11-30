@@ -13,6 +13,7 @@ import {
   createFollow,
   dragFollow,
   followPose,
+  setFollowCamera,
   stepFollow,
   subjectPixels,
   wheelGesture,
@@ -34,12 +35,20 @@ describe('follow camera', () => {
     expect(up.pitch).toBe(PITCH_MIN);
   });
 
-  test('zoom stays inside 10–16 and a short right-click is not a drag', () => {
+  test('zoom stays inside 2.6–16 and a short right-click is not a drag', () => {
     const start = createFollow([0, 0, 0], { distance: 12 });
     expect(zoomFollow(start, 5000).distance).toBe(DIST_MAX);
     expect(zoomFollow(start, -5000).distance).toBe(DIST_MIN);
     expect(classifyDrag(3.9)).toBe('click');
     expect(classifyDrag(4)).toBe('drag');
+  });
+
+  test('direct camera settings clamp pitch and distance while preserving the requested coast yaw', () => {
+    const start = createFollow([0, 0, 0]);
+    const camera = setFollowCamera(start, { yaw: 180, pitch: 64, distance: 2 });
+    expect(camera.yaw).toBe(180);
+    expect(camera.pitch).toBe(PITCH_MAX);
+    expect(camera.distance).toBe(DIST_MIN);
   });
 
   test('the look-at point settles on its goal', () => {

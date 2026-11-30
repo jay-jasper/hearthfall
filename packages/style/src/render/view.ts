@@ -7,8 +7,8 @@ import { CELL_H, chunksAcross, groundMapFor, ISLAND_DIMS, type WorldDims } from 
 import { hash } from '@/core/rand';
 import { meshBounds, parseColor } from '@/gen/mesh';
 import { heroMatrices, heroParts, type HeroPose } from '@/island/hero';
-import { pineMesh, rockMesh } from '@/island/props';
-import { chunkMesh, islandHeights, lookout, treeSites } from '@/island/terrain';
+import { berryBushMesh, broadleafMesh, hearthMesh, pineMesh, rockMesh } from '@/island/props';
+import { chunkMesh, islandHeights, lookout, renderHeightAt, treeSites } from '@/island/terrain';
 import { CLEAR, SUMMER } from '@/life/season';
 import type { DayPart } from '@/life/api';
 import { partPhases, timeAt } from '@/life/signals';
@@ -17,7 +17,7 @@ import { PALETTE } from '@/style/palette';
 import { SEASON_LOOK } from '@/style/season';
 import { selectChunks, type ChunkSphere } from './cull';
 import { eyeFrame, eyeRay, type EyeFrame } from './eyecam';
-import { FOG_REACH, createFollow, dragFollow, followPose, setFollowGoal, stepFollow, zoomFollow, type FollowState } from './follow-cam';
+import { FOG_REACH, createFollow, dragFollow, followPose, setFollowCamera, setFollowGoal, stepFollow, zoomFollow, type FollowCameraSettings, type FollowState } from './follow-cam';
 import { gradeAt } from './grade';
 import { paperOf, seasonFrame, seasonGrade } from './season';
 import { PoolMesh } from './poolmesh';
@@ -49,9 +49,10 @@ export interface IslandStats {
 
 export interface IslandProp {
   id: number;
-  kind: 'tree' | 'rock' | 'grass';
+  kind: 'tree' | 'rock' | 'grass' | 'berry' | 'campfire';
   x: number;
   z: number;
+  species?: 'broadleaf' | 'pine';
 }
 
 export interface IslandContent {
@@ -69,6 +70,8 @@ export interface IslandRay {
   dz: number;
 }
 
+export type IslandCameraSettings = FollowCameraSettings;
+
 export interface IslandView {
   readonly part: DayPart;
   /** Camera yaw in degrees. The input layer turns WASD into a world direction with this. */
@@ -78,6 +81,7 @@ export interface IslandView {
   /** 0–1 through the day, for the grade. */
   setPhase(phase: number): void;
   setFocus(x: number, y: number, z: number): void;
+  setCamera(pose: IslandCameraSettings): void;
   setHero(pose: HeroPose): void;
   /** Prop ids that should hollow out to an ink shell. */
   setOccluders(ids: readonly number[]): void;
@@ -190,6 +194,8 @@ export function createIslandView(canvas: HTMLCanvasElement, opts: IslandOptions 
     uFocal: { value: 1 },
     uClip: { value: new THREE.Vector2(0.01, FOG_REACH) },
     uLight: { value: new THREE.Vector3(...LIGHT) },
+    uFirePos: v3(),
+    uFirePower: { value: 0 },
     uSlab: { value: 3 },
     uMapHalf: { value: new THREE.Vector2(dims.sizeX / 2, dims.sizeZ / 2) },
     uPx: { value: pixelRatio },
@@ -377,8 +383,12 @@ export function createIslandView(canvas: HTMLCanvasElement, opts: IslandOptions 
   persp.matrixAutoUpdate = false;
 
   let grounded = false;
-  const content = opts.content ?? legacyContent(seed, dims);
+  const content = withHearth(opts.content ?? legacyContent(seed, dims), dims);
   const heights = content.heights;
+  const hearth = content.props.find((prop) => prop.kind === 'campfire') ?? { x: content.spawn.x, z: content.spawn.z };
+  const firePosition = new THREE.Vector3(hearth.x, renderHeightAt(heights, dims, hearth.x, hearth.z) + 0.12, hearth.z);
+  surfaceUniforms.uFirePos.value.copy(firePosition);
+  const fireEffects = createFireEffects(world, firePosition, hash(seed, 'fireflies'));
   const propsByChunk = new Map<string, IslandProp[]>();
   for (const prop of content.props) {
     const key = `${Math.floor(prop.x / dims.chunk)},${Math.floor(prop.z / dims.chunk)}`;
@@ -406,14 +416,22 @@ export function createIslandView(canvas: HTMLCanvasElement, opts: IslandOptions 
     if (ground.mesh.position.length > 0) pool.pool.put(`${key}-ground`, 1, ground.mesh, 0);
     for (const prop of list) {
       if (prop.kind === 'grass') continue;
-      const ix = Math.floor(prop.x);
-      const iz = Math.floor(prop.z);
-      const gy = (heights[ix + iz * dims.sizeX] ?? 1) * CELL_H;
-      const mesh = prop.kind === 'tree' ? pineMesh(prop.x - 0.5, prop.z - 0.5, gy, 0.85 + (prop.id % 5) * 0.06) : rockMesh(prop.x, prop.z, gy);
+      const gy = renderHeightAt(heights, dims, prop.x, prop.z);
+      const species = prop.species ?? (hash(seed, prop.id, 'tree-species') % 2 === 0 ? 'broadleaf' : 'pine');
+      const treeScale = 0.88 + (prop.id % 5) * 0.045;
+      const mesh = prop.kind === 'tree'
+        ? species === 'broadleaf'
+          ? broadleafMesh(prop.x, prop.z, gy, treeScale)
+          : pineMesh(prop.x, prop.z, gy, treeScale)
+        : prop.kind === 'berry'
+          ? berryBushMesh(prop.x, prop.z, gy, 0.88 + (prop.id % 4) * 0.08)
+          : prop.kind === 'campfire'
+            ? hearthMesh(prop.x, prop.z, gy)
+            : rockMesh(prop.x, prop.z, gy);
       const slot = slots.alloc(true);
       slots.setParams(slot, 1, 0, 0, 0);
       pool.pool.put(`${key}-p${prop.id}`, prop.id, mesh, slot);
-      occluders.push({ id: prop.id, slot, x: prop.x, z: prop.z });
+      if (prop.kind === 'tree' || prop.kind === 'rock' || prop.kind === 'berry') occluders.push({ id: prop.id, slot, x: prop.x, z: prop.z });
     }
     world.add(pool.mesh);
     pool.sync();
@@ -492,7 +510,7 @@ export function createIslandView(canvas: HTMLCanvasElement, opts: IslandOptions 
   let part: DayPart = 'day';
   let phase01 = partPhases().day.mid;
   const spawnY = (heights[Math.floor(content.spawn.x) + Math.floor(content.spawn.z) * dims.sizeX] ?? 1) * CELL_H;
-  let follow: FollowState = createFollow([content.spawn.x, spawnY + 0.7, content.spawn.z], { yaw: 20, pitch: 48 });
+  let follow: FollowState = createFollow([content.spawn.x, spawnY + 0.7, content.spawn.z], { yaw: 180, pitch: 48 });
   let width = 0;
   let height = 0;
   let fps = 0;
@@ -613,6 +631,9 @@ export function createIslandView(canvas: HTMLCanvasElement, opts: IslandOptions 
       focus.z = z;
       follow = setFollowGoal(follow, [x, y, z]);
     },
+    setCamera(pose) {
+      follow = setFollowCamera(follow, pose);
+    },
     setHero(pose) {
       hero = pose;
     },
@@ -672,6 +693,8 @@ export function createIslandView(canvas: HTMLCanvasElement, opts: IslandOptions 
       su.uHatch.value = LOOK.hatch;
       su.uHatchSpacing.value = LOOK.hatchSpacing;
       su.uGlow.value = grade.glow;
+      su.uFirePower.value = 0.12 + grade.glow * 0.76;
+      fireEffects.update(seconds, grade.glow);
       su.uSlope.value = grade.slope;
       su.uCast.value = grade.cast;
       const warm = Math.min(1, Math.max(0, (grade.tint[0] - grade.tint[2]) * 4));
@@ -736,6 +759,7 @@ export function createIslandView(canvas: HTMLCanvasElement, opts: IslandOptions 
     },
     dispose() {
       for (const d of draws) d.mesh.dispose();
+      fireEffects.dispose();
       disposeTown(town);
       heightRT.dispose();
       shadeRT.dispose();
@@ -778,6 +802,132 @@ export function createIslandView(canvas: HTMLCanvasElement, opts: IslandOptions 
   }
 }
 
+interface FireEffects {
+  update(seconds: number, glow: number): void;
+  dispose(): void;
+}
+
+/** A generated soft disc shared by the flame halo, smoke, and fireflies. */
+function softDiscTexture(): THREE.DataTexture {
+  const size = 64;
+  const data = new Uint8Array(size * size * 4);
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const dx = (x + 0.5 - size / 2) / (size / 2);
+      const dy = (y + 0.5 - size / 2) / (size / 2);
+      const r = Math.hypot(dx, dy);
+      const alpha = Math.round(Math.pow(Math.max(0, 1 - r), 2.4) * 255);
+      const i = (x + y * size) * 4;
+      data[i] = data[i + 1] = data[i + 2] = 255;
+      data[i + 3] = alpha;
+    }
+  }
+  const texture = new THREE.DataTexture(data, size, size, THREE.RGBAFormat, THREE.UnsignedByteType);
+  texture.magFilter = THREE.LinearFilter;
+  texture.minFilter = THREE.LinearFilter;
+  texture.generateMipmaps = false;
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.needsUpdate = true;
+  return texture;
+}
+
+function createFireEffects(scene: THREE.Scene, fire: THREE.Vector3, seed: number): FireEffects {
+  const disc = softDiscTexture();
+  const haloMaterial = new THREE.SpriteMaterial({
+    map: disc,
+    color: 0xffa34d,
+    transparent: true,
+    opacity: 0.22,
+    blending: THREE.AdditiveBlending,
+    depthTest: true,
+    depthWrite: false,
+    toneMapped: false,
+  });
+  const halo = new THREE.Sprite(haloMaterial);
+  halo.position.set(fire.x, fire.y + 0.33, fire.z);
+  halo.scale.set(1.9, 1.9, 1);
+  scene.add(halo);
+
+  const moteCount = 14;
+  const moteGeometry = new THREE.BufferGeometry();
+  const motePositions = new Float32Array(moteCount * 3);
+  const moteBase: [number, number, number][] = [];
+  const fract = (n: number): number => (n >>> 0) / 0x1_0000_0000;
+  for (let i = 0; i < moteCount; i++) {
+    const a = fract(hash(seed, i, 1)) * Math.PI * 2;
+    const r = 1.1 + fract(hash(seed, i, 2)) * 6.5;
+    const y = 0.4 + fract(hash(seed, i, 3)) * 2.3;
+    moteBase.push([fire.x + Math.cos(a) * r, fire.y + y, fire.z + Math.sin(a) * r]);
+  }
+  moteGeometry.setAttribute('position', new THREE.BufferAttribute(motePositions, 3));
+  moteGeometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(fire.x, fire.y + 1, fire.z), 11);
+  const moteMaterial = new THREE.PointsMaterial({
+    map: disc,
+    color: 0xffdf91,
+    size: 0.18,
+    sizeAttenuation: true,
+    transparent: true,
+    opacity: 0,
+    blending: THREE.AdditiveBlending,
+    depthTest: true,
+    depthWrite: false,
+    toneMapped: false,
+  });
+  const motes = new THREE.Points(moteGeometry, moteMaterial);
+  scene.add(motes);
+
+  const smokeCount = 6;
+  const smokeGeometry = new THREE.BufferGeometry();
+  const smokePositions = new Float32Array(smokeCount * 3);
+  smokeGeometry.setAttribute('position', new THREE.BufferAttribute(smokePositions, 3));
+  smokeGeometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(fire.x, fire.y + 0.9, fire.z), 2.2);
+  const smokeMaterial = new THREE.PointsMaterial({
+    map: disc,
+    color: 0xc0ad99,
+    size: 0.34,
+    sizeAttenuation: true,
+    transparent: true,
+    opacity: 0.2,
+    depthTest: true,
+    depthWrite: false,
+    toneMapped: false,
+  });
+  const smoke = new THREE.Points(smokeGeometry, smokeMaterial);
+  scene.add(smoke);
+
+  return {
+    update(seconds, glow) {
+      haloMaterial.opacity = 0.16 + glow * (0.16 + 0.13 * (0.5 + 0.5 * Math.sin(seconds * 8.5)));
+      halo.scale.setScalar(1.72 + 0.16 * Math.sin(seconds * 6.2));
+      moteMaterial.opacity = 0.72 * glow;
+      motes.visible = glow > 0.025;
+      const moteAttribute = moteGeometry.getAttribute('position') as THREE.BufferAttribute;
+      for (let i = 0; i < moteCount; i++) {
+        const base = moteBase[i]!;
+        const phase = seconds * (0.7 + (i % 3) * 0.12) + i * 1.7;
+        moteAttribute.setXYZ(i, base[0] + Math.sin(phase) * 0.12, base[1] + Math.sin(phase * 0.75) * 0.12, base[2] + Math.cos(phase * 0.8) * 0.12);
+      }
+      moteAttribute.needsUpdate = true;
+      const smokeAttribute = smokeGeometry.getAttribute('position') as THREE.BufferAttribute;
+      for (let i = 0; i < smokeCount; i++) {
+        const phase = (seconds * 0.3 + i / smokeCount) % 1;
+        smokeAttribute.setXYZ(i, fire.x + Math.sin(seconds * 1.3 + i * 2.1) * (0.035 + phase * 0.09), fire.y + 0.42 + phase * 1.18, fire.z + Math.cos(seconds * 1.1 + i * 1.8) * (0.035 + phase * 0.09));
+      }
+      smokeAttribute.needsUpdate = true;
+      smokeMaterial.opacity = 0.12 + glow * 0.12;
+    },
+    dispose() {
+      scene.remove(halo, motes, smoke);
+      haloMaterial.dispose();
+      moteMaterial.dispose();
+      smokeMaterial.dispose();
+      moteGeometry.dispose();
+      smokeGeometry.dispose();
+      disc.dispose();
+    },
+  };
+}
+
 function legacyContent(seed: number, dims: WorldDims): IslandContent {
   const heights = islandHeights(seed, dims);
   const spot = lookout(heights, dims);
@@ -786,8 +936,35 @@ function legacyContent(seed: number, dims: WorldDims): IslandContent {
     kind: 'tree' as const,
     x: site.x + 0.5,
     z: site.z + 0.5,
+    species: hash(seed, index, 'tree-species') % 2 === 0 ? 'broadleaf' : 'pine',
   }));
   return { heights, props, spawn: { x: spot.x + 0.5, z: spot.z + 0.5 } };
+}
+
+function withHearth(content: IslandContent, dims: WorldDims): IslandContent {
+  if (content.props.some((prop) => prop.kind === 'campfire')) return content;
+  const candidates = [
+    [-1.15, -1.15], [1.25, -1.0], [-1.0, 1.3], [1.2, 1.15], [0, -1.8],
+  ] as const;
+  let position: { x: number; z: number } | undefined;
+  for (const [dx, dz] of candidates) {
+    const x = content.spawn.x + dx;
+    const z = content.spawn.z + dz;
+    const ix = Math.floor(x), iz = Math.floor(z);
+    if (ix < 0 || iz < 0 || ix >= dims.sizeX || iz >= dims.sizeZ) continue;
+    if ((content.heights[ix + iz * dims.sizeX] ?? 0) === 0) continue;
+    if (content.props.some((prop) => Math.hypot(prop.x - x, prop.z - z) < 0.75)) continue;
+    position = { x, z };
+    break;
+  }
+  const maxId = content.props.reduce((max, prop) => Math.max(max, prop.id), 0);
+  const campfire: IslandProp = {
+    id: maxId + 1,
+    kind: 'campfire',
+    x: position?.x ?? content.spawn.x - 1.15,
+    z: position?.z ?? content.spawn.z - 1.15,
+  };
+  return { ...content, props: [...content.props, campfire] };
 }
 
 function fullscreen(): THREE.BufferGeometry {

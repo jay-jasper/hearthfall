@@ -14,6 +14,7 @@ export interface IslandCounts {
   trees: number;
   rocks: number;
   grass: number;
+  berries: number;
   river: boolean;
 }
 
@@ -68,17 +69,18 @@ export function createWorld(seed: number, size = ISLAND_SIZE): World {
     water,
     coast,
     props,
-    player: { x: spawn.x + 0.5, z: spawn.z + 0.5, yaw: 0 },
+    player: { x: spawn.x + 0.5, z: spawn.z + 0.5, yaw: Math.PI },
     time: 0,
   };
 }
 
 export function countProps(world: World): IslandCounts {
-  let trees = 0, rocks = 0, grass = 0;
+  let trees = 0, rocks = 0, grass = 0, berries = 0;
   for (const prop of world.props) {
     if (prop.kind === 'tree') trees++;
     else if (prop.kind === 'rock') rocks++;
-    else grass++;
+    else if (prop.kind === 'grass') grass++;
+    else berries++;
   }
   let river = false;
   const mid = Math.floor(world.sizeX / 2) + Math.floor(world.sizeZ / 2) * world.sizeX;
@@ -91,7 +93,7 @@ export function countProps(world: World): IslandCounts {
     }
   }
   void mid;
-  return { trees, rocks, grass, river };
+  return { trees, rocks, grass, berries, river };
 }
 
 /**
@@ -158,8 +160,10 @@ function distanceToWater(water: Uint8Array, sizeX: number, sizeZ: number): Uint1
 }
 
 function findSpawn(height: Uint8Array, water: Uint8Array, coast: Uint16Array, sizeX: number, sizeZ: number): { x: number; z: number } {
+  // Start on a gentle southern rise, within a short walk of the waterline. The renderer
+  // can frame beach, sea and the campfire from spawn while the sim still owns the same grid.
   const cx = sizeX / 2;
-  const cz = sizeZ / 2;
+  const cz = sizeZ * 0.84;
   let best = -1;
   let bestScore = Infinity;
   const consider = (minCoast: number): void => {
@@ -177,7 +181,7 @@ function findSpawn(height: Uint8Array, water: Uint8Array, coast: Uint16Array, si
           }
         }
         if (!flat) continue;
-        const score = Math.hypot(x - cx, z - cz);
+        const score = Math.hypot(x - cx, z - cz) * 0.35 + Math.abs(coast[i]! - 6) * 2.2;
         if (score < bestScore) {
           bestScore = score;
           best = i;
@@ -209,35 +213,44 @@ function scatter(
   const props: Prop[] = [];
   let next = 1;
   const taken = new Uint8Array(sizeX * sizeZ);
-  const place = (kind: PropKind, x: number, z: number, radius: number): void => {
+  const place = (kind: PropKind, x: number, z: number, radius: number, species?: 'broadleaf' | 'pine'): void => {
     const ix = Math.floor(x);
     const iz = Math.floor(z);
     if (ix < 1 || iz < 1 || ix >= sizeX - 1 || iz >= sizeZ - 1) return;
     const i = ix + iz * sizeX;
     if (water[i] || taken[i] || height[i]! < 1) return;
-    if (Math.abs(ix - spawn.x) <= 1 && Math.abs(iz - spawn.z) <= 1) return;
+    const clearRadius = kind === 'grass' ? 1.7 : 5.3;
+    if (Math.hypot(ix - spawn.x, iz - spawn.z) < clearRadius) return;
     taken[i] = 1;
-    props.push({ id: next++, kind, x: ix + 0.5, z: iz + 0.5, radius });
+    props.push({ id: next++, kind, x: ix + 0.5, z: iz + 0.5, radius, ...(species ? { species } : {}) });
   };
-  const cell = (x: number, z: number, kind: PropKind, radius: number, chance: number, salt: string): void => {
+  const cell = (x: number, z: number, kind: PropKind, radius: number, chance: number, salt: string, species?: 'broadleaf' | 'pine'): void => {
     if (rand(seed, x, z, salt) > chance) return;
     const jx = (rand(seed, x, z, salt, 1) - 0.5) * 0.4;
     const jz = (rand(seed, x, z, salt, 2) - 0.5) * 0.4;
-    place(kind, x + jx, z + jz, radius);
+    place(kind, x + jx, z + jz, radius, species);
   };
 
   for (let z = 2; z < sizeZ - 2; z++) {
     for (let x = 2; x < sizeX - 2; x++) {
       const b = biome[x + z * sizeX]!;
-      if (b === BIOME.wood && x % 3 === 0 && z % 3 === 0) cell(x, z, 'tree', TREE_R, 0.82, 'tree');
-      else if (b === BIOME.grass && x % 5 === 0 && z % 5 === 0) cell(x, z, 'tree', TREE_R, 0.55, 'tree');
-      else if (b === BIOME.rock && x % 4 === 1 && z % 4 === 1) cell(x, z, 'tree', TREE_R, 0.18, 'tree');
+      const tree = (chance: number): void => {
+        const species = rand(seed, x, z, 'tree-species') < 0.57 ? 'broadleaf' : 'pine';
+        cell(x, z, 'tree', TREE_R, chance, 'tree', species);
+      };
+      if (b === BIOME.wood && x % 3 === 0 && z % 3 === 0) tree(0.82);
+      else if (b === BIOME.grass && x % 5 === 0 && z % 5 === 0) tree(0.55);
+      else if (b === BIOME.rock && x % 4 === 1 && z % 4 === 1) tree(0.18);
 
       if (b === BIOME.rock && x % 3 === 1 && z % 3 === 2) cell(x, z, 'rock', ROCK_R, 0.7, 'rock');
       else if ((b === BIOME.grass || b === BIOME.wood) && x % 7 === 3 && z % 7 === 4) cell(x, z, 'rock', ROCK_R, 0.65, 'rock');
 
       if ((b === BIOME.grass || b === BIOME.wood || b === BIOME.sand) && x % 2 === 0 && z % 2 === 1) {
         cell(x, z, 'grass', 0, b === BIOME.sand ? 0.25 : 0.7, 'grass');
+      }
+
+      if ((b === BIOME.grass || b === BIOME.wood) && x % 11 === 5 && z % 13 === 6) {
+        cell(x, z, 'berry', 0.36, 0.72, 'berry');
       }
     }
   }
@@ -255,7 +268,8 @@ function ensureNearby(
   const has = (kind: PropKind): boolean => props.some((p) => p.kind === kind && Math.max(Math.abs(p.x - spawn.x - 0.5), Math.abs(p.z - spawn.z - 0.5)) <= 8);
   const park = (kind: PropKind, radius: number): void => {
     if (has(kind)) return;
-    for (let r = 2; r <= 8; r++) {
+    const firstRing = kind === 'grass' ? 2 : kind === 'berry' ? 4 : 6;
+    for (let r = firstRing; r <= 8; r++) {
       for (let dz = -r; dz <= r; dz++) {
         for (let dx = -r; dx <= r; dx++) {
           if (Math.max(Math.abs(dx), Math.abs(dz)) !== r) continue;
@@ -264,6 +278,7 @@ function ensureNearby(
           const i = x + z * sizeX;
           if (x < 1 || z < 1 || water[i] || height[i]! < 2) continue;
           if (kind === 'rock' && biome[i] === BIOME.sand) continue;
+          if (props.some((prop) => Math.hypot(prop.x - (x + 0.5), prop.z - (z + 0.5)) < 1.25)) continue;
           let next = 1;
           for (const prop of props) if (prop.id >= next) next = prop.id + 1;
           props.push({ id: next, kind, x: x + 0.5, z: z + 0.5, radius });
@@ -275,6 +290,7 @@ function ensureNearby(
   park('tree', TREE_R);
   park('rock', ROCK_R);
   park('grass', 0);
+  park('berry', 0.36);
 }
 
 export function columnAt(world: World, x: number, z: number): number {

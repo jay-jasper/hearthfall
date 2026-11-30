@@ -12,6 +12,7 @@ export interface Ray {
 export interface PickHit {
   id: number;
   kind: PropKind | 'player';
+  species?: 'broadleaf' | 'pine';
   /** Distance along the ray. */
   t: number;
 }
@@ -19,16 +20,16 @@ export interface PickHit {
 /** First hit against vertical cylinders. Player cylinder is included. */
 export function pickWorld(world: World, ray: Ray, playerHeight = 1.1): PickHit | null {
   let best: PickHit | null = null;
-  const consider = (id: number, kind: PickHit['kind'], x: number, z: number, radius: number, y0: number, y1: number): void => {
+  const consider = (id: number, kind: PickHit['kind'], x: number, z: number, radius: number, y0: number, y1: number, species?: Prop['species']): void => {
     const t = rayCylinder(ray, x, z, radius, y0, y1);
     if (t === null || t < 0.05) return;
-    if (!best || t < best.t) best = { id, kind, t };
+    if (!best || t < best.t) best = { id, kind, t, ...(species ? { species } : {}) };
   };
   consider(-1, 'player', world.player.x, world.player.z, 0.34, 0, playerHeight);
   for (const prop of world.props) {
-    const tall = prop.kind === 'tree' ? 2.4 : prop.kind === 'rock' ? 0.7 : 0.3;
+    const tall = prop.kind === 'tree' ? 2.8 : prop.kind === 'rock' ? 0.7 : prop.kind === 'berry' ? 0.85 : 0.3;
     const radius = prop.kind === 'grass' ? 0.22 : Math.max(prop.radius, 0.3);
-    consider(prop.id, prop.kind, prop.x, prop.z, radius, 0, tall);
+    consider(prop.id, prop.kind, prop.x, prop.z, radius, 0, tall, prop.species);
   }
   return best;
 }
@@ -105,8 +106,8 @@ export function occludingProps(world: World, eye: { x: number; y: number; z: num
   const out: Prop[] = [];
   for (const prop of world.props) {
     if (prop.kind === 'grass') continue;
-    const radius = prop.kind === 'tree' ? 0.95 : 0.55;
-    const top = prop.kind === 'tree' ? 2.5 : 0.85;
+    const radius = prop.kind === 'tree' ? 0.95 : prop.kind === 'berry' ? 0.65 : 0.55;
+    const top = prop.kind === 'tree' ? 2.8 : prop.kind === 'berry' ? 0.95 : 0.85;
     if (blocksSegment(eye.x, eye.y, eye.z, world.player.x, focusY, world.player.z, prop.x, prop.z, radius, 0, top)) out.push(prop);
   }
   return out;
