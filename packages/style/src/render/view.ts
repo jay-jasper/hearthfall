@@ -25,6 +25,7 @@ import { SLOT_WIDTH, SlotTable } from './slots';
 import { compositeFragment, screenVertex, skyFragment } from './shaders/composite';
 import { heightFragment, heightVertex, shadeFragment } from './shaders/ground';
 import { surfaceFragment, surfaceVertex } from './shaders/surface';
+import { effectVertex, flameFragment, haloFragment, particlesFragment, particlesVertex } from './shaders/fire-effects';
 
 const LIGHT = (() => {
   const v = [0.35, 1, 0.6] as const;
@@ -300,6 +301,7 @@ export function createIslandView(canvas: HTMLCanvasElement, opts: IslandOptions 
     uSlab: { value: new THREE.Vector4(dims.sizeX / 2, dims.sizeZ / 2, dims.sizeX / 2, dims.sizeZ / 2) },
     uSeaY: { value: dims.seaY },
     uPxAngle: { value: 0.01 },
+    uDusk: { value: 0 },
     uFlat: { value: 0 },
     uShadowY: { value: -3.2 },
     uShadow: { value: 0 },
@@ -377,6 +379,7 @@ export function createIslandView(canvas: HTMLCanvasElement, opts: IslandOptions 
   const postScene = new THREE.Scene();
   postScene.add(new THREE.Mesh(screen, compositeMaterial));
   const world = new THREE.Scene();
+  const effectScene = new THREE.Scene();
   const postCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   const mapCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   const persp = new THREE.PerspectiveCamera(40, 1, 0.012, FOG_REACH);
@@ -388,7 +391,9 @@ export function createIslandView(canvas: HTMLCanvasElement, opts: IslandOptions 
   const hearth = content.props.find((prop) => prop.kind === 'campfire') ?? { x: content.spawn.x, z: content.spawn.z };
   const firePosition = new THREE.Vector3(hearth.x, renderHeightAt(heights, dims, hearth.x, hearth.z) + 0.12, hearth.z);
   surfaceUniforms.uFirePos.value.copy(firePosition);
-  const fireEffects = createFireEffects(world, firePosition, hash(seed, 'fireflies'));
+  // Translucent effects render after the ink composite into the single-colour canvas.
+  // This keeps them out of the world's color/id MRT, where id-zero pixels are discarded.
+  const fireEffects = createFireEffects(effectScene, firePosition, hash(seed, 'fireflies'));
   const propsByChunk = new Map<string, IslandProp[]>();
   for (const prop of content.props) {
     const key = `${Math.floor(prop.x / dims.chunk)},${Math.floor(prop.z / dims.chunk)}`;
@@ -676,7 +681,9 @@ export function createIslandView(canvas: HTMLCanvasElement, opts: IslandOptions 
 
       applyEye(persp, eye, width, height);
       eyeNow = eye;
-      const grade = seasonGrade(gradeAt(timeAt(phase01, seconds)), seasonFrame(SUMMER, CLEAR));
+      const timeSignal = timeAt(phase01, seconds);
+      const grade = seasonGrade(gradeAt(timeSignal), seasonFrame(SUMMER, CLEAR));
+      fireEffects.update(seconds, grade.glow, persp);
       const paper = paperOf(seasonFrame(SUMMER, CLEAR));
       const su = surfaceUniforms;
       su.uTime.value = seconds;
@@ -693,8 +700,7 @@ export function createIslandView(canvas: HTMLCanvasElement, opts: IslandOptions 
       su.uHatch.value = LOOK.hatch;
       su.uHatchSpacing.value = LOOK.hatchSpacing;
       su.uGlow.value = grade.glow;
-      su.uFirePower.value = 0.12 + grade.glow * 0.76;
-      fireEffects.update(seconds, grade.glow);
+      su.uFirePower.value = 0.2 + grade.glow * 2.8;
       su.uSlope.value = grade.slope;
       su.uCast.value = grade.cast;
       const warm = Math.min(1, Math.max(0, (grade.tint[0] - grade.tint[2]) * 4));
@@ -710,6 +716,7 @@ export function createIslandView(canvas: HTMLCanvasElement, opts: IslandOptions 
       skyUniforms.uForward.value.set(eye.forward[0], eye.forward[1], eye.forward[2]);
       skyUniforms.uPxAngle.value = 1 / eye.focal;
       skyUniforms.uFlat.value = eye.flat;
+      skyUniforms.uDusk.value = timeSignal.part === 'dusk' ? 1 : timeSignal.part === 'dawn' ? 0.2 : 0;
 
       const cu = compositeUniforms;
       cu.uOut.value.set(town.draw.width, town.draw.height);
@@ -754,6 +761,7 @@ export function createIslandView(canvas: HTMLCanvasElement, opts: IslandOptions 
       renderer.render(world, persp);
       renderer.setRenderTarget(null);
       renderer.render(postScene, postCamera);
+      renderer.render(effectScene, persp);
 
       return { visibleChunks: chosen.size, chunkTotal: chunksX * chunksZ, builtChunks: builtKeys.size, fps, part, bootMs };
     },
@@ -803,127 +811,131 @@ export function createIslandView(canvas: HTMLCanvasElement, opts: IslandOptions 
 }
 
 interface FireEffects {
-  update(seconds: number, glow: number): void;
+  update(seconds: number, glow: number, camera: THREE.Camera): void;
   dispose(): void;
 }
 
-/** A generated soft disc shared by the flame halo, smoke, and fireflies. */
-function softDiscTexture(): THREE.DataTexture {
-  const size = 64;
-  const data = new Uint8Array(size * size * 4);
-  for (let y = 0; y < size; y++) {
-    for (let x = 0; x < size; x++) {
-      const dx = (x + 0.5 - size / 2) / (size / 2);
-      const dy = (y + 0.5 - size / 2) / (size / 2);
-      const r = Math.hypot(dx, dy);
-      const alpha = Math.round(Math.pow(Math.max(0, 1 - r), 2.4) * 255);
-      const i = (x + y * size) * 4;
-      data[i] = data[i + 1] = data[i + 2] = 255;
-      data[i + 3] = alpha;
-    }
-  }
-  const texture = new THREE.DataTexture(data, size, size, THREE.RGBAFormat, THREE.UnsignedByteType);
-  texture.magFilter = THREE.LinearFilter;
-  texture.minFilter = THREE.LinearFilter;
-  texture.generateMipmaps = false;
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.needsUpdate = true;
-  return texture;
-}
-
 function createFireEffects(scene: THREE.Scene, fire: THREE.Vector3, seed: number): FireEffects {
-  const disc = softDiscTexture();
-  const haloMaterial = new THREE.SpriteMaterial({
-    map: disc,
-    color: 0xffa34d,
+  const haloGeometry = new THREE.PlaneGeometry(1, 1);
+  const haloMaterial = new THREE.RawShaderMaterial({
+    glslVersion: THREE.GLSL3,
+    vertexShader: effectVertex,
+    fragmentShader: haloFragment,
+    uniforms: { uGlow: { value: 0 } },
     transparent: true,
-    opacity: 0.22,
     blending: THREE.AdditiveBlending,
-    depthTest: true,
+    side: THREE.DoubleSide,
+    depthTest: false,
     depthWrite: false,
     toneMapped: false,
   });
-  const halo = new THREE.Sprite(haloMaterial);
-  halo.position.set(fire.x, fire.y + 0.33, fire.z);
-  halo.scale.set(1.9, 1.9, 1);
-  scene.add(halo);
+  const halo = new THREE.Mesh(haloGeometry, haloMaterial);
+  halo.position.set(fire.x, fire.y + 0.36, fire.z);
+  halo.scale.set(2.65, 2.05, 1);
+
+  const flameMaterial = new THREE.RawShaderMaterial({
+    glslVersion: THREE.GLSL3,
+    vertexShader: effectVertex,
+    fragmentShader: flameFragment,
+    uniforms: { uTime: { value: 0 }, uGlow: { value: 0 } },
+    transparent: true,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    depthTest: false,
+    depthWrite: false,
+    toneMapped: false,
+  });
+  const flame = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), flameMaterial);
+  flame.position.set(fire.x, fire.y + 0.65, fire.z);
+  flame.scale.set(1.1, 1.3, 1);
+  scene.add(halo, flame);
 
   const moteCount = 14;
-  const moteGeometry = new THREE.BufferGeometry();
-  const motePositions = new Float32Array(moteCount * 3);
+  const smokeCount = 6;
+  const emberCount = 5;
+  const count = moteCount + smokeCount + emberCount;
+  const geometry = new THREE.BufferGeometry();
+  const positions = new Float32Array(count * 3);
+  const sizes = new Float32Array(count);
+  const kinds = new Float32Array(count);
+  const phases = new Float32Array(count);
   const moteBase: [number, number, number][] = [];
   const fract = (n: number): number => (n >>> 0) / 0x1_0000_0000;
   for (let i = 0; i < moteCount; i++) {
     const a = fract(hash(seed, i, 1)) * Math.PI * 2;
-    const r = 1.1 + fract(hash(seed, i, 2)) * 6.5;
-    const y = 0.4 + fract(hash(seed, i, 3)) * 2.3;
+    const r = 1.1 + fract(hash(seed, i, 2)) * 4.4;
+    const y = 0.45 + fract(hash(seed, i, 3)) * 2.0;
     moteBase.push([fire.x + Math.cos(a) * r, fire.y + y, fire.z + Math.sin(a) * r]);
+    sizes[i] = 0.075 + fract(hash(seed, i, 4)) * 0.06;
+    kinds[i] = 0;
+    phases[i] = fract(hash(seed, i, 5));
   }
-  moteGeometry.setAttribute('position', new THREE.BufferAttribute(motePositions, 3));
-  moteGeometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(fire.x, fire.y + 1, fire.z), 11);
-  const moteMaterial = new THREE.PointsMaterial({
-    map: disc,
-    color: 0xffdf91,
-    size: 0.18,
-    sizeAttenuation: true,
+  for (let i = 0; i < smokeCount; i++) {
+    const ix = moteCount + i;
+    sizes[ix] = 0.27 + i * 0.018;
+    kinds[ix] = 1;
+    phases[ix] = i / smokeCount;
+  }
+  for (let i = 0; i < emberCount; i++) {
+    const ix = moteCount + smokeCount + i;
+    sizes[ix] = 0.045 + (i % 2) * 0.018;
+    kinds[ix] = 2;
+    phases[ix] = fract(hash(seed, i, 6));
+  }
+  geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geometry.setAttribute('aSize', new THREE.BufferAttribute(sizes, 1));
+  geometry.setAttribute('aKind', new THREE.BufferAttribute(kinds, 1));
+  geometry.setAttribute('aPhase', new THREE.BufferAttribute(phases, 1));
+  geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(fire.x, fire.y + 1.1, fire.z), 8);
+  const particleMaterial = new THREE.RawShaderMaterial({
+    glslVersion: THREE.GLSL3,
+    vertexShader: particlesVertex,
+    fragmentShader: particlesFragment,
+    uniforms: { uGlow: { value: 0 }, uTime: { value: 0 } },
     transparent: true,
-    opacity: 0,
     blending: THREE.AdditiveBlending,
-    depthTest: true,
+    depthTest: false,
     depthWrite: false,
     toneMapped: false,
   });
-  const motes = new THREE.Points(moteGeometry, moteMaterial);
-  scene.add(motes);
-
-  const smokeCount = 6;
-  const smokeGeometry = new THREE.BufferGeometry();
-  const smokePositions = new Float32Array(smokeCount * 3);
-  smokeGeometry.setAttribute('position', new THREE.BufferAttribute(smokePositions, 3));
-  smokeGeometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(fire.x, fire.y + 0.9, fire.z), 2.2);
-  const smokeMaterial = new THREE.PointsMaterial({
-    map: disc,
-    color: 0xc0ad99,
-    size: 0.34,
-    sizeAttenuation: true,
-    transparent: true,
-    opacity: 0.2,
-    depthTest: true,
-    depthWrite: false,
-    toneMapped: false,
-  });
-  const smoke = new THREE.Points(smokeGeometry, smokeMaterial);
-  scene.add(smoke);
+  const particles = new THREE.Points(geometry, particleMaterial);
+  scene.add(particles);
 
   return {
-    update(seconds, glow) {
-      haloMaterial.opacity = 0.16 + glow * (0.16 + 0.13 * (0.5 + 0.5 * Math.sin(seconds * 8.5)));
-      halo.scale.setScalar(1.72 + 0.16 * Math.sin(seconds * 6.2));
-      moteMaterial.opacity = 0.72 * glow;
-      motes.visible = glow > 0.025;
-      const moteAttribute = moteGeometry.getAttribute('position') as THREE.BufferAttribute;
+    update(seconds, glow, camera) {
+      haloMaterial.uniforms.uGlow!.value = glow;
+      halo.scale.set(2.5 + 0.12 * Math.sin(seconds * 5.4), 1.9 + 0.1 * Math.sin(seconds * 4.2), 1);
+      halo.quaternion.setFromRotationMatrix(camera.matrix);
+      flameMaterial.uniforms.uTime!.value = seconds;
+      flameMaterial.uniforms.uGlow!.value = glow;
+      flame.quaternion.setFromRotationMatrix(camera.matrix);
+      particleMaterial.uniforms.uTime!.value = seconds;
+      particleMaterial.uniforms.uGlow!.value = glow;
+      const position = geometry.getAttribute('position') as THREE.BufferAttribute;
       for (let i = 0; i < moteCount; i++) {
         const base = moteBase[i]!;
         const phase = seconds * (0.7 + (i % 3) * 0.12) + i * 1.7;
-        moteAttribute.setXYZ(i, base[0] + Math.sin(phase) * 0.12, base[1] + Math.sin(phase * 0.75) * 0.12, base[2] + Math.cos(phase * 0.8) * 0.12);
+        position.setXYZ(i, base[0] + Math.sin(phase) * 0.12, base[1] + Math.sin(phase * 0.75) * 0.12, base[2] + Math.cos(phase * 0.8) * 0.12);
       }
-      moteAttribute.needsUpdate = true;
-      const smokeAttribute = smokeGeometry.getAttribute('position') as THREE.BufferAttribute;
       for (let i = 0; i < smokeCount; i++) {
         const phase = (seconds * 0.3 + i / smokeCount) % 1;
-        smokeAttribute.setXYZ(i, fire.x + Math.sin(seconds * 1.3 + i * 2.1) * (0.035 + phase * 0.09), fire.y + 0.42 + phase * 1.18, fire.z + Math.cos(seconds * 1.1 + i * 1.8) * (0.035 + phase * 0.09));
+        position.setXYZ(moteCount + i, fire.x + Math.sin(seconds * 1.3 + i * 2.1) * (0.035 + phase * 0.09), fire.y + 0.54 + phase * 1.2, fire.z + Math.cos(seconds * 1.1 + i * 1.8) * (0.035 + phase * 0.09));
       }
-      smokeAttribute.needsUpdate = true;
-      smokeMaterial.opacity = 0.12 + glow * 0.12;
+      for (let i = 0; i < emberCount; i++) {
+        const phase = (seconds * (0.75 + i * 0.09) + phases[moteCount + smokeCount + i]!) % 1;
+        const a = i * 2.399;
+        position.setXYZ(moteCount + smokeCount + i, fire.x + Math.cos(a) * (0.12 + phase * 0.16), fire.y + 0.42 + phase * 0.48, fire.z + Math.sin(a) * (0.12 + phase * 0.16));
+      }
+      position.needsUpdate = true;
     },
     dispose() {
-      scene.remove(halo, motes, smoke);
+      scene.remove(halo, flame, particles);
+      haloGeometry.dispose();
       haloMaterial.dispose();
-      moteMaterial.dispose();
-      smokeMaterial.dispose();
-      moteGeometry.dispose();
-      smokeGeometry.dispose();
-      disc.dispose();
+      flame.geometry.dispose();
+      flameMaterial.dispose();
+      geometry.dispose();
+      particleMaterial.dispose();
     },
   };
 }

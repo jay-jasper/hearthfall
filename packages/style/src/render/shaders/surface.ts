@@ -676,14 +676,13 @@ void main(){
 
     if (pat == 1) {
       if (top) {
-        // ── grass: ticks, the odd tuft and flower, soft uneven tone. Terrain passes "distance from sand"
-        //    in edge (0 sand to 1 grass; anything else leaves it at EDGE_FAR), so beaches get a drawn border.
+        // ── grass: ticks, the odd tuft and flower, soft uneven tone. Terrain passes distance from sand;
+        //    a broad feathered blend carries the beach color inland without outlining the material edge.
         float sandy = 0.0;
         if (vEdge < 1.5) {
           float e = vEdge + (n2(vW.xz * 1.9) - 0.5) * 0.55 + (n2(vW.xz * 6.3) - 0.5) * 0.14;
           float fw = max(fwidth(e), 1e-4);
-          sandy = 1.0 - smoothstep(0.5 - fw, 0.5 + fw, e);
-          pen += (1.0 - smoothstep(0.7, 1.6, abs(e - 0.5) / fw)) * 0.32;
+          sandy = 1.0 - smoothstep(-0.25, 1.35, e);
         }
         vec3 grass = col * (0.965 + 0.07 * n2(vW.xz * 0.45 + 3.0));
         // Meadow: wide patches of longer, deeper grass with a wandering edge, so open ground is not one flat green.
@@ -819,6 +818,13 @@ void main(){
         // Wet sand: a darker band where the beach slopes into the water, with an uneven upper edge.
         float wet = 1.0 - smoothstep(0.03, 0.06, vW.y - uSeaY - 0.07 - 0.05 * n2(vW.xz * 2.1));
         col *= mix(vec3(1.0), vec3(0.84, 0.86, 0.9), wet);
+      } else if (vEdge < 2.2) {
+        // A soft darker glaze creeps inland from the waterline, broken by small wave tongues.
+        float wetEdge = vEdge + (n2(vW.xz * 2.7) - 0.5) * 0.38 + (n2(vW.xz * 6.4) - 0.5) * 0.12;
+        float wet = 1.0 - smoothstep(0.18, 1.22, wetEdge);
+        col *= mix(vec3(1.0), vec3(0.78, 0.86, 0.86), wet * 0.48);
+        float grassward = smoothstep(0.55, 1.75, vEdge + (n2(vW.xz * 1.9 + 8.0) - 0.5) * 0.44 + (n2(vW.xz * 5.7) - 0.5) * 0.12);
+        col = mix(col, shade(uGrassRef, s), grassward * 0.72);
       }
     } else if (pat == 10) {
       // ── rock: beds of stone lying a few degrees off level, a few long cracks. The terrain passes
@@ -990,11 +996,14 @@ void main(){
     // A small warm point light gives the hearth a pool of light on ground, props, and 小灯.
     vec3 toFire = uFirePos - vW;
     float fireDistance = length(toFire);
-    float falloff = 1.0 - smoothstep(0.15, 6.4, fireDistance);
+    float falloff = 1.0 - smoothstep(0.18, 4.2, fireDistance);
     float faceFire = 0.36 + 0.64 * max(dot(n, toFire / max(fireDistance, 0.001)), 0.0);
-    float fire = pow(falloff, 1.25) * uFirePower * faceFire;
-    col = col * (1.0 + fire * vec3(0.52, 0.2, 0.035)) + fire * vec3(0.12, 0.036, 0.004);
-    glow = max(glow, fire * 0.15);
+    float flicker = 0.9 + 0.075 * sin(uTime * 13.7) + 0.035 * sin(uTime * 23.1 + 0.8);
+    float fire = pow(falloff, 1.35) * uFirePower * flicker * faceFire;
+    col = col * (1.0 + fire * vec3(1.3, 0.56, 0.09)) + fire * vec3(0.36, 0.075, 0.008);
+    glow = max(glow, fire * 0.24);
+    float moonRim = uGlow * pow(1.0 - abs(dot(normalize(n), normalize(uZOrigin - vW))), 3.2);
+    col += vec3(0.018, 0.035, 0.085) * moonRim;
   }
 
 #ifdef RIM

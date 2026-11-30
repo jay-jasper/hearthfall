@@ -246,7 +246,7 @@ function scatter(
       else if ((b === BIOME.grass || b === BIOME.wood) && x % 7 === 3 && z % 7 === 4) cell(x, z, 'rock', ROCK_R, 0.65, 'rock');
 
       if ((b === BIOME.grass || b === BIOME.wood || b === BIOME.sand) && x % 2 === 0 && z % 2 === 1) {
-        cell(x, z, 'grass', 0, b === BIOME.sand ? 0.25 : 0.7, 'grass');
+        cell(x, z, 'grass', 0, b === BIOME.sand ? 0.32 : 0.86, 'grass');
       }
 
       if ((b === BIOME.grass || b === BIOME.wood) && x % 11 === 5 && z % 13 === 6) {

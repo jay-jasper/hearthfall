@@ -25,12 +25,21 @@ const COL = {
 };
 
 /** Stable ink groups. Equal neighbours of the same material draw no seam; a crease still inks. */
-const INK = { grass: 11, sand: 12, earth: 13, rock: 14, water: 15, rockTop: 16, leaf: 17, trunk: 18, grassTuft: 11, dirtPatch: 20, flower: 21 };
+const INK = { grass: 11, sand: 12, earth: 13, rock: 14, water: 15, rockTop: 16, leaf: 17, trunk: 18, grassTuft: 11, dirtPatch: 11, flower: 21 };
 const mixRgb = (a: readonly [number, number, number], b: readonly [number, number, number], t: number): [number, number, number] => [
   Math.round(a[0] + (b[0] - a[0]) * t),
   Math.round(a[1] + (b[1] - a[1]) * t),
   Math.round(a[2] + (b[2] - a[2]) * t),
 ];
+const smoothNoise = (seed: number, x: number, z: number, channel: number): number => {
+  const ix = Math.floor(x), iz = Math.floor(z);
+  const fx = x - ix, fz = z - iz;
+  const sx = fx * fx * (3 - 2 * fx), sz = fz * fz * (3 - 2 * fz);
+  const value = (dx: number, dz: number): number => hash(seed, ix + dx, iz + dz, channel) / 0x1_0000_0000;
+  const top = value(0, 0) + (value(1, 0) - value(0, 0)) * sx;
+  const bottom = value(0, 1) + (value(1, 1) - value(0, 1)) * sx;
+  return top + (bottom - top) * sz;
+};
 
 export function islandHeights(seed: number, dims: WorldDims): Uint8Array {
   const { sizeX, sizeZ } = dims;
@@ -177,16 +186,15 @@ function triangle(
   for (const p of [a, b, c]) vert(e, p[0], p[1], p[2], n[0], n[1], n[2], color, pattern, ink, sway);
 }
 
-/** A tapered curved leaf, drawn as a few double-sided strips instead of a flat cross card. */
+/** A tapered curved leaf, drawn as one gently curved strip; the surface material renders both sides. */
 function blade(e: Emit, x: number, y: number, z: number, height: number, width: number, angle: number, color: readonly [number, number, number], tip: readonly [number, number, number]): void {
   const center = (t: number): [number, number, number] => [
-    x + Math.sin(angle) * 0.11 * t,
+    x + Math.sin(angle) * (0.1 * t + 0.12 * t * t),
     y + height * t,
-    z + Math.cos(angle) * 0.11 * t,
+    z + Math.cos(angle) * (0.1 * t + 0.12 * t * t),
   ];
   const side = [Math.cos(angle), 0, -Math.sin(angle)] as const;
-  const normal = [Math.sin(angle) * 0.38, 0.92, Math.cos(angle) * 0.38] as const;
-  const reverseNormal = [-normal[0], normal[1], -normal[2]] as const;
+  const normal = [Math.sin(angle) * 0.18, 0.98, Math.cos(angle) * 0.18] as const;
   for (let step = 0; step < 3; step++) {
     const t0 = step / 3;
     const t1 = (step + 1) / 3;
@@ -200,7 +208,6 @@ function blade(e: Emit, x: number, y: number, z: number, height: number, width: 
     const lower = color.map((v, i) => Math.round(v + (tip[i]! - v) * t0)) as unknown as readonly [number, number, number];
     const upper = color.map((v, i) => Math.round(v + (tip[i]! - v) * t1)) as unknown as readonly [number, number, number];
     quad(e, a, b, c, d, normal, color, PATTERN.none, INK.grassTuft, [t0 * 0.12, t0 * 0.12, t1, t1], [lower, lower, upper, upper]);
-    quad(e, a, d, c, b, reverseNormal, color, PATTERN.none, INK.grassTuft, [t0 * 0.12, t1, t1, t0 * 0.12], [lower, upper, upper, lower]);
   }
 }
 
@@ -229,22 +236,22 @@ function blossom(e: Emit, x: number, y: number, z: number, size: number): void {
 }
 
 function tuft(e: Emit, x: number, y: number, z: number, seed: number, flowers = true): number {
-  const count = 9;
+  const count = 16;
   const shades: readonly (readonly [number, number, number])[] = [
-    [115, 158, 87], [132, 175, 93], [147, 188, 102], [163, 197, 110],
+    [92, 160, 79], [111, 178, 84], [132, 192, 91], [151, 205, 98],
   ];
   const tips: readonly (readonly [number, number, number])[] = [
-    [183, 207, 112], [199, 215, 123], [212, 222, 133],
+    [187, 220, 107], [215, 233, 122], [235, 241, 143],
   ];
   let top = y;
   for (let i = 0; i < count; i++) {
     const r = hash(seed, i, 31);
     const angle = ((r % 10000) / 10000) * Math.PI * 2;
-    const height = 0.34 + ((r >>> 8) % 180) / 1000;
-    const width = 0.052 + ((r >>> 18) % 25) / 1000;
-    blade(e, x + (Math.cos(angle) * 0.045), y, z + (Math.sin(angle) * 0.045), height, width, angle, shades[i % shades.length]!, tips[i % tips.length]!);
+    const height = 0.29 + ((r >>> 8) % 175) / 1000;
+    const width = 0.058 + ((r >>> 18) % 34) / 1000;
+    blade(e, x + (Math.cos(angle) * 0.036), y, z + (Math.sin(angle) * 0.036), height, width, angle, shades[i % shades.length]!, tips[i % tips.length]!);
     top = Math.max(top, y + height);
-    if (flowers && i < 3 && (r % 4 === 0 || i === 0)) blossom(e, x + Math.cos(angle) * 0.09, y + height * 0.87, z + Math.sin(angle) * 0.09, 0.04);
+    if (flowers && i === 0 && hash(seed, 77) % 3 === 0) blossom(e, x + Math.cos(angle) * 0.12, y + height * 0.84, z + Math.sin(angle) * 0.12, 0.035);
   }
   return top;
 }
@@ -325,8 +332,19 @@ export function chunkMesh(
     return sum * 0.25;
   };
   const corner = (gx: number, gz: number): [number, number, number] => {
-    const jx = ((hash(seed, gx, gz, 91) % 10000) / 10000 - 0.5) * 0.075;
-    const jz = ((hash(seed, gx, gz, 92) % 10000) / 10000 - 0.5) * 0.075;
+    const around = [at(heights, dims, gx - 1, gz - 1), at(heights, dims, gx, gz - 1), at(heights, dims, gx, gz), at(heights, dims, gx - 1, gz)];
+    const shore = around.some((h) => h === 0) && around.some((h) => h > 0);
+    const shoreWobble = shore ? 0.1 : 0.055;
+    const randomX = ((hash(seed, gx, gz, 91) % 10000) / 10000 - 0.5) * shoreWobble;
+    const randomZ = ((hash(seed, gx, gz, 92) % 10000) / 10000 - 0.5) * shoreWobble;
+    const coastX = (smoothNoise(seed, gx * 0.12, gz * 0.12, 94) - 0.5) * 1.25
+      + (smoothNoise(seed, gx * 0.34, gz * 0.34, 95) - 0.5) * 0.62
+      + (smoothNoise(seed, gx * 0.78, gz * 0.78, 96) - 0.5) * 0.22;
+    const coastZ = (smoothNoise(seed, gx * 0.12 + 11.3, gz * 0.12 - 4.7, 97) - 0.5) * 1.25
+      + (smoothNoise(seed, gx * 0.34 + 5.2, gz * 0.34 + 8.1, 98) - 0.5) * 0.62
+      + (smoothNoise(seed, gx * 0.78 - 2.3, gz * 0.78 + 6.4, 99) - 0.5) * 0.22;
+    const jx = shore ? coastX + randomX : randomX;
+    const jz = shore ? coastZ + randomZ : randomZ;
     const noise = ((hash(seed, gx, gz, 93) % 1000) / 1000 - 0.5) * 0.025;
     return [gx + jx, cornerHeight(gx, gz) + noise, gz + jz];
   };
@@ -354,21 +372,61 @@ export function chunkMesh(
     }
     return Math.min(EDGE_FAR, distance);
   };
-  const paintDirt = (x: number, z: number, y: number): void => {
-    const r = 0.18 + (hash(seed, x, z, 42) % 20) / 100;
-    const color = hash(seed, x, z, 43) % 2 ? [190, 157, 115] as const : [207, 174, 128] as const;
+  const beachDistanceAt = (gx: number, gz: number): number => {
+    let distance = EDGE_FAR;
+    for (let dz = -4; dz <= 4; dz++) {
+      for (let dx = -4; dx <= 4; dx++) {
+        const cellX = Math.floor(gx) + dx;
+        const cellZ = Math.floor(gz) + dz;
+        if (at(heights, dims, cellX, cellZ) !== 1) continue;
+        distance = Math.min(distance, Math.max(0, Math.hypot(gx - (cellX + 0.5), gz - (cellZ + 0.5)) - 0.62));
+      }
+    }
+    return Math.min(EDGE_FAR, distance);
+  };
+  const seaDistanceAt = (gx: number, gz: number): number => {
+    let distance = EDGE_FAR;
+    for (let dz = -4; dz <= 4; dz++) {
+      for (let dx = -4; dx <= 4; dx++) {
+        const cellX = Math.floor(gx) + dx;
+        const cellZ = Math.floor(gz) + dz;
+        if (at(heights, dims, cellX, cellZ) !== 0) continue;
+        distance = Math.min(distance, Math.max(0, Math.hypot(gx - (cellX + 0.5), gz - (cellZ + 0.5)) - 0.5));
+      }
+    }
+    return Math.min(EDGE_FAR, distance);
+  };
+  const paintDirt = (x: number, z: number): void => {
+    const r = 0.34 + (hash(seed, x, z, 42) % 32) / 100;
     const cx = x + 0.5 + ((hash(seed, x, z, 44) % 100) / 100 - 0.5) * 0.35;
     const cz = z + 0.5 + ((hash(seed, x, z, 45) % 100) / 100 - 0.5) * 0.35;
-    const segments = 8;
+    const segments = 12;
+    const rings = [
+      { radius: 0.52, color: [130, 96, 61] as const },
+      { radius: 0.82, color: [153, 115, 72] as const },
+      { radius: 1.08, color: [174, 137, 87] as const },
+      { radius: 1.22, color: COL.grass },
+    ];
+    const point = (angle: number, radial: number, q: number): [number, number, number] => {
+      const px = cx + Math.cos(angle) * r * radial * q;
+      const pz = cz + Math.sin(angle) * r * radial * q * (0.82 + 0.12 * Math.sin(angle * 2.0 + hash(seed, x, z, 47) * 1e-6));
+      return [px, renderHeightAt(heights, dims, px, pz) + 0.008, pz];
+    };
     for (let i = 0; i < segments; i++) {
       const a = (i / segments) * Math.PI * 2;
-      const q = ((hash(seed, x, z, i + 46) % 100) / 100) * 0.22 + 0.89;
       const b = ((i + 1) / segments) * Math.PI * 2;
-      const q2 = ((hash(seed, x, z, i + 54) % 100) / 100) * 0.22 + 0.89;
-      const p0: [number, number, number] = [cx, y + 0.006, cz];
-      const p1: [number, number, number] = [cx + Math.cos(b) * r * q2, y + 0.006, cz + Math.sin(b) * r * q2];
-      const p2: [number, number, number] = [cx + Math.cos(a) * r * q, y + 0.006, cz + Math.sin(a) * r * q];
-      triangle(e, p0, p1, p2, [0, 1, 0], color, PATTERN.dirt, INK.dirtPatch);
+      const q0 = 0.9 + ((hash(seed, x, z, i + 46) % 100) / 100) * 0.23;
+      const q1 = 0.9 + ((hash(seed, x, z, i + 54) % 100) / 100) * 0.23;
+      for (let ring = 0; ring < rings.length - 1; ring++) {
+        const inner = rings[ring]!;
+        const outer = rings[ring + 1]!;
+        const p0 = point(a, inner.radius, q0);
+        const p1 = point(b, inner.radius, q1);
+        const p2 = point(b, outer.radius, q1);
+        const p3 = point(a, outer.radius, q0);
+        quad(e, p0, p1, p2, p3, [0, 1, 0], inner.color, PATTERN.dirt, INK.dirtPatch,
+          [0, 0, 0, 0], [inner.color, inner.color, outer.color, outer.color]);
+      }
     }
   };
   for (let z = rect.z0; z <= rect.z1; z++) {
@@ -395,13 +453,18 @@ export function chunkMesh(
       const coastBlend = h === 2 ? Math.max(0, 1 - waterEdgeAt(x + 0.5, z + 0.5) / 4) * 0.3 : 0;
       const topColor = rock ? COL.rockTop : beach ? COL.sand : mixRgb(COL.grass, COL.sand, coastBlend);
       const topPat = rock ? PATTERN.rock : beach ? PATTERN.sand : PATTERN.grass;
-      const topInk = rock ? INK.rockTop : beach ? INK.sand : INK.grass;
+      const topInk = rock ? INK.rockTop : INK.grass;
       const p0 = corner(x, z + 1), p1 = corner(x + 1, z + 1), p2 = corner(x + 1, z), p3 = corner(x, z);
-      smoothQuad([p0, p1, p2, p3], [normalAt(x, z + 1), normalAt(x + 1, z + 1), normalAt(x + 1, z), normalAt(x, z)], topColor, topPat, topInk);
+      const edge = h === 1
+        ? [seaDistanceAt(x, z + 1), seaDistanceAt(x + 1, z + 1), seaDistanceAt(x + 1, z), seaDistanceAt(x, z)]
+        : h >= 2
+          ? [beachDistanceAt(x, z + 1), beachDistanceAt(x + 1, z + 1), beachDistanceAt(x + 1, z), beachDistanceAt(x, z)]
+          : undefined;
+      smoothQuad([p0, p1, p2, p3], [normalAt(x, z + 1), normalAt(x + 1, z + 1), normalAt(x + 1, z), normalAt(x, z)], topColor, topPat, topInk, edge);
       grow(p0[0], p0[1], p0[2]);
       grow(p2[0], p2[1], p2[2]);
-      if (h >= 2 && hash(seed, x, z, 41) % 41 === 0) paintDirt(x, z, renderHeightAt(heights, dims, x + 0.5, z + 0.5));
-      if (!tufts && h >= 2 && !trees.has(x + z * dims.sizeX) && hash(seed, x, z, 11) % 23 === 0) {
+      if (h >= 2 && hash(seed, x, z, 41) % 27 === 0) paintDirt(x, z);
+      if (!tufts && h >= 2 && !trees.has(x + z * dims.sizeX) && hash(seed, x, z, 11) % 18 === 0) {
         const gx = x + 0.35 + ((hash(seed, x, z, 12) % 40) / 100);
         const gz = z + 0.35 + ((hash(seed, x, z, 13) % 40) / 100);
         const gy = renderHeightAt(heights, dims, gx, gz);

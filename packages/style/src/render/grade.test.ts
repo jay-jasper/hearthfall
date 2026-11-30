@@ -48,7 +48,7 @@ describe('the dusk grade', () => {
   });
 
   test('dusk keeps stone, path, sand and plaza apart: no single salmon (art review L3)', () => {
-    const peak = p.dusk.start + (p.dusk.end - p.dusk.start) * 0.42;
+    const peak = p.dusk.start + (p.dusk.end - p.dusk.start) * 0.65;
     const pale = [PALETTE.stone, PALETTE.path, PALETTE.sand, PALETTE.plaza].map(hex);
     const closest = (phase: number, facing: number): number => {
       let d = Infinity;

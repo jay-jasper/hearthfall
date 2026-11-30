@@ -277,37 +277,12 @@ export function hearthMesh(x: number, z: number, groundY: number): MeshData {
 
   // Two charred logs crossing the ember bed.
   for (let i = 0; i < 2; i++) {
-    b.setColor(i ? '#75513a' : '#8b5d3d').setPattern(PATTERN.bark).setInk('logs').setSway(0);
+    b.setColor(i ? '#51392c' : '#674631').setPattern(PATTERN.bark).setInk('logs').setSway(0);
     b.at(translation(x, groundY + 0.15, z), () => {
       if (i === 0) b.rotateZ(Math.PI / 2);
       else b.rotateX(Math.PI / 2);
       b.scale(1, 1, 1);
       b.lathe([[0.07, -0.38], [0.08, -0.24], [0.075, 0.2], [0.06, 0.38]], { segments: 9, smooth: true, capBottom: true, capTop: true });
-    });
-  }
-
-  // The layered flame shares the chunk pool with its stones; sway in the surface shader
-  // keeps it alive without a per-frame geometry rebuild.
-  const flame = (dx: number, dz: number, width: number, height: number, color: string, ink: string): void => {
-    b.setColor(color).setPattern(PATTERN.fire).setInk(ink).setSway(1);
-    b.at(translation(x + dx, groundY + 0.2, z + dz), () => {
-      b.scale(width, height, width * 0.8);
-      b.lathe([[0, 0], [0.54, 0.08], [0.92, 0.26], [1, 0.44], [0.76, 0.64], [0.48, 0.83], [0.22, 1.03], [0, 1.34]], { segments: 11, smooth: true });
-    });
-  };
-  flame(0, 0, 0.22, 0.64, '#df6738', 'flame');
-  flame(-0.09, 0.02, 0.13, 0.51, '#f59a3f', 'flame');
-  flame(0.1, -0.04, 0.1, 0.43, '#ffe08a', 'flame');
-
-  for (let i = 0; i < 4; i++) {
-    const a = i * 1.73;
-    const r = 0.56 + (i % 2) * 0.13;
-    blob(b, x + Math.cos(a) * r, groundY + 0.63 + (i % 3) * 0.13, z + Math.sin(a) * r, 0.028, 0.028, 0.028, {
-      color: '#ffd36f',
-      pattern: PATTERN.glow,
-      ink: 'motes',
-      sway: 1,
-      segments: 7,
     });
   }
   return b.build();

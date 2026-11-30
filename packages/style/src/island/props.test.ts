@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import { meshBounds, PATTERN } from '@/gen/mesh';
+import { flameFragment, haloFragment, particlesFragment } from '@/render/shaders/fire-effects';
 import { berryBushMesh, broadleafMesh, hearthMesh, pineMesh, rockMesh } from './props';
 
 describe('generated island props', () => {
@@ -31,9 +32,15 @@ describe('generated island props', () => {
     expect(broadleaf.max[1]).toBeGreaterThan(pine.max[1]);
   });
 
-  test('the hearth includes self-lit animated flame surfaces', () => {
-    const fire = hearthMesh(1, 2, 0.3);
-    expect([...fire.pattern].filter((pattern) => pattern === PATTERN.fire).length).toBeGreaterThan(0);
-    expect([...fire.sway].filter((amount) => amount > 0.8).length).toBeGreaterThan(0);
+  test('the hearth keeps crossed logs and post-composite fire shaders use one color output', () => {
+    const hearth = hearthMesh(1, 2, 0.3);
+    expect([...hearth.pattern].filter((pattern) => pattern === PATTERN.bark).length).toBeGreaterThan(0);
+    expect(flameFragment.match(/= tongue\(p,/g)).toHaveLength(5);
+    for (const shader of [flameFragment, haloFragment, particlesFragment]) {
+      expect(shader).toContain('layout(location = 0) out vec4 oColor;');
+      expect(shader).not.toContain('layout(location = 1)');
+      expect(shader).not.toContain('oId');
+    }
+    expect(flameFragment).toContain('sin(uTime');
   });
 });

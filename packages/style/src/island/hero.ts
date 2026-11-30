@@ -18,7 +18,6 @@ const VEST = '#d77b42';
 const VEST_LIGHT = '#e69652';
 const HAIR = '#674630';
 const HAIR_LIGHT = '#80583c';
-const HAIR_DARK = '#523828';
 const EYE = '#241c18';
 const CHEEK = '#e89988';
 const SHORTS = '#66765e';
@@ -70,8 +69,7 @@ export function heroParts(): HeroPart[] {
   ellipsoid(body, 0.072, 0.545, 0.047, 0.087, 0.185, 0.108, VEST_LIGHT, PATTERN.cloth, 'vest');
   // Quilted channels and a stitched hem are fine warm lines, not hard panel seams.
   for (const x of [-0.13, -0.065, 0.065, 0.13]) stitch(body, x, 0.42, x * 0.92, 0.67, 0.148);
-  stitch(body, -0.14, 0.49, 0.14, 0.49, 0.15, '#e6a365');
-  stitch(body, -0.14, 0.61, 0.14, 0.61, 0.15, '#c87540');
+  for (const y of [0.43, 0.52, 0.61, 0.68]) stitch(body, -0.14, y, 0.14, y, 0.15, y === 0.52 ? '#c87540' : '#e6a365');
   ellipsoid(body, 0.008, 0.463, 0.154, 0.014, 0.018, 0.009, '#f2cb77', PATTERN.glow, 'buttons', 9);
   ellipsoid(body, 0.008, 0.558, 0.151, 0.014, 0.018, 0.009, '#f2cb77', PATTERN.glow, 'buttons', 9);
 
@@ -88,37 +86,44 @@ export function heroParts(): HeroPart[] {
   stitch(body, 0.128, 0.4, 0.128, 0.47, 0.155, '#c97840');
   stitch(body, 0.055, 0.47, 0.128, 0.47, 0.155, '#c97840');
 
-  const head = new MeshBuilder({ ink: 'lumi-head' });
-  ellipsoid(head, 0, 0.175, 0.006, 0.176, 0.18, 0.155, SKIN, PATTERN.plaster, 'face', 16);
-  // Ears peek from the fluffy hair on either side.
-  ellipsoid(head, -0.166, 0.17, 0.006, 0.045, 0.052, 0.039, SKIN, PATTERN.plaster, 'ear', 11);
-  ellipsoid(head, 0.166, 0.17, 0.006, 0.045, 0.052, 0.039, SKIN, PATTERN.plaster, 'ear', 11);
-  // Back volume and crown: the face sits slightly forward, leaving a round fringe silhouette.
-  ellipsoid(head, 0, 0.27, -0.047, 0.205, 0.18, 0.17, HAIR, PATTERN.plaster, 'hair', 16);
-  ellipsoid(head, 0, 0.35, -0.026, 0.175, 0.13, 0.149, HAIR_LIGHT, PATTERN.plaster, 'hair', 14);
-  const tufts = [
-    [-0.16, 0.29, 0.005, 0.085, 0.105, 0.075],
-    [-0.1, 0.34, 0.08, 0.08, 0.105, 0.07],
-    [-0.015, 0.31, 0.112, 0.08, 0.095, 0.07],
-    [0.075, 0.35, 0.075, 0.088, 0.11, 0.075],
-    [0.16, 0.28, 0.002, 0.08, 0.1, 0.076],
-    [-0.17, 0.205, 0.04, 0.065, 0.08, 0.062],
-    [0.17, 0.205, 0.04, 0.065, 0.08, 0.062],
-    [-0.04, 0.405, -0.04, 0.075, 0.062, 0.074],
-    [0.085, 0.395, -0.035, 0.075, 0.062, 0.074],
-  ] as const;
-  tufts.forEach((t, i) => ellipsoid(head, t[0], t[1], t[2], t[3], t[4], t[5], i === 5 || i === 6 ? HAIR_DARK : i % 3 === 0 ? HAIR_LIGHT : HAIR, PATTERN.leaves, 'hair', 11));
-  // Wispy tips soften the fringe and break up the cap's outline.
-  ellipsoid(head, -0.12, 0.27, 0.125, 0.075, 0.045, 0.046, HAIR_LIGHT, PATTERN.leaves, 'hair', 10);
-  ellipsoid(head, 0.012, 0.258, 0.148, 0.07, 0.043, 0.04, HAIR, PATTERN.leaves, 'hair', 10);
-  ellipsoid(head, 0.118, 0.276, 0.119, 0.072, 0.05, 0.043, HAIR_LIGHT, PATTERN.leaves, 'hair', 10);
+  // A puffy back panel and a second strap run keep the vest and satchel legible from every angle.
+  ellipsoid(body, -0.07, 0.545, -0.048, 0.086, 0.182, 0.09, VEST, PATTERN.cloth, 'vest-back');
+  ellipsoid(body, 0.07, 0.545, -0.048, 0.086, 0.182, 0.09, VEST_LIGHT, PATTERN.cloth, 'vest-back');
+  for (const y of [0.43, 0.52, 0.61, 0.68]) stitch(body, -0.135, y, 0.135, y, -0.143, y === 0.52 ? '#bc6d3c' : '#d2844a');
+  for (const x of [-0.105, 0, 0.105]) stitch(body, x, 0.42, x * 0.92, 0.68, -0.145, '#c77a43');
+  body.setColor('#79583f').setPattern(PATTERN.cloth).setInk('strap').setSway(0);
+  body.quad([0.102, 0.713, -0.145], [0.149, 0.684, -0.145], [-0.128, 0.352, -0.149], [-0.169, 0.383, -0.149]);
 
-  // Small dot eyes, a hint of blush, and a tiny nose.
-  ellipsoid(head, -0.068, 0.165, 0.151, 0.021, 0.031, 0.017, EYE, PATTERN.none, 'eyes', 10);
-  ellipsoid(head, 0.068, 0.165, 0.151, 0.021, 0.031, 0.017, EYE, PATTERN.none, 'eyes', 10);
-  ellipsoid(head, -0.113, 0.112, 0.134, 0.036, 0.022, 0.012, CHEEK, PATTERN.plaster, 'cheeks', 10);
-  ellipsoid(head, 0.113, 0.112, 0.134, 0.036, 0.022, 0.012, CHEEK, PATTERN.plaster, 'cheeks', 10);
-  ellipsoid(head, 0, 0.13, 0.162, 0.009, 0.012, 0.008, '#d49379', PATTERN.plaster, 'nose', 8);
+  const head = new MeshBuilder({ ink: 'lumi-head' });
+  ellipsoid(head, 0, 0.175, 0.006, 0.188, 0.193, 0.163, SKIN, PATTERN.none, 'face', 16);
+  // Ears peek from the fluffy hair on either side.
+  ellipsoid(head, -0.166, 0.17, 0.006, 0.045, 0.052, 0.039, SKIN, PATTERN.none, 'face', 11);
+  ellipsoid(head, 0.166, 0.17, 0.006, 0.045, 0.052, 0.039, SKIN, PATTERN.none, 'face', 11);
+  // One soft cap carries most of the hair volume; a few rounded locks break its silhouette.
+  ellipsoid(head, 0, 0.285, -0.047, 0.218, 0.194, 0.18, HAIR, PATTERN.none, 'hair', 18);
+  const tufts = [
+    [-0.17, 0.28, -0.005, 0.075, 0.09, 0.072],
+    [0.17, 0.28, -0.005, 0.075, 0.09, 0.072],
+    [-0.115, 0.295, 0.095, 0.073, 0.077, 0.058],
+    [-0.025, 0.315, 0.115, 0.073, 0.074, 0.056],
+    [0.075, 0.31, 0.105, 0.074, 0.078, 0.057],
+    [-0.075, 0.415, -0.04, 0.073, 0.06, 0.07],
+    [0.065, 0.41, -0.045, 0.075, 0.06, 0.07],
+  ] as const;
+  tufts.forEach((t, i) => ellipsoid(head, t[0], t[1], t[2], t[3], t[4], t[5], i % 3 === 0 ? HAIR_LIGHT : HAIR, PATTERN.none, 'hair', 16));
+  // A handful of back locks keep the rounded silhouette from looking like a smooth cap.
+  const backLocks = [
+    [-0.17, 0.19, -0.08, 0.073, 0.078, 0.068], [-0.11, 0.12, -0.13, 0.075, 0.068, 0.06],
+    [0.0, 0.115, -0.16, 0.078, 0.069, 0.059], [0.12, 0.13, -0.13, 0.075, 0.07, 0.061],
+    [0.17, 0.21, -0.08, 0.073, 0.08, 0.068], [0.0, 0.405, -0.115, 0.08, 0.061, 0.065],
+  ] as const;
+  backLocks.forEach((t, i) => ellipsoid(head, t[0], t[1], t[2], t[3], t[4], t[5], i % 3 === 0 ? HAIR_LIGHT : HAIR, PATTERN.none, 'hair', 15));
+
+  // Simple, gentle face: round dot eyes, soft blush, no brow or nose strokes.
+  ellipsoid(head, -0.068, 0.165, 0.151, 0.019, 0.021, 0.017, EYE, PATTERN.none, 'face', 10);
+  ellipsoid(head, 0.068, 0.165, 0.151, 0.019, 0.021, 0.017, EYE, PATTERN.none, 'face', 10);
+  ellipsoid(head, -0.113, 0.112, 0.134, 0.037, 0.024, 0.012, CHEEK, PATTERN.none, 'face', 10);
+  ellipsoid(head, 0.113, 0.112, 0.134, 0.037, 0.024, 0.012, CHEEK, PATTERN.none, 'face', 10);
 
   // The signature warm lamp bead is round and visibly emissive, held by a little gold clip.
   ellipsoid(head, 0.143, 0.4, 0.058, 0.026, 0.014, 0.025, '#a98652', PATTERN.metal, 'clip', 10);
@@ -172,7 +177,7 @@ export interface HeroPose {
 /** Slot matrix per joint. Feet of the bind pose sit on y. */
 export function heroMatrices(pose: HeroPose): Record<HeroJoint, Mat4> {
   const swing = pose.moving ? Math.sin(pose.phase) : Math.sin(pose.phase) * 0.06;
-  const bob = pose.moving ? Math.abs(Math.sin(pose.phase)) * 0.035 : Math.sin(pose.phase * 0.5) * 0.006;
+  const bob = pose.moving ? Math.abs(Math.sin(pose.phase)) * 0.042 : Math.sin(pose.phase * 0.5) * 0.01;
   const place = (joint: readonly [number, number, number], rot: Mat4): Mat4 =>
     compose(translation(pose.x, pose.y + bob, pose.z), rotationY(pose.yaw), translation(joint[0], joint[1], joint[2]), rot);
   return {

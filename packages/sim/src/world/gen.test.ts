@@ -14,7 +14,7 @@ describe('island generation', () => {
     expect(a.height.length).toBe(160 * 160);
     expect(a.player.x).toBeGreaterThan(1);
     // Locked fingerprint of seed 0x5eed at generation. Update only on purpose.
-    expect(worldHash(a)).toBe(1846685995);
+    expect(worldHash(a)).toBe(2041086267);
   });
 
   test('a different seed is a different island', () => {

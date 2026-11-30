@@ -88,6 +88,7 @@ uniform vec3 uForward;
 uniform vec4 uSlab;         // centre x, centre z, half size x, half size z
 uniform float uSeaY;
 uniform float uPxAngle;     // the height of a CSS pixel, as a tangent, at the screen's centre
+uniform float uDusk;
 uniform float uFlat;        // 0 the sky, to 1 the builder's paper (a narrow field of view: eyecam.ts)
 uniform float uShadowY;     // the builder's paper: the sheet under the slab, and its shadow's strength
 uniform float uShadow;
@@ -104,6 +105,12 @@ void main(){
   float reach = 0.16 + 0.05 * (n2(vec2(az * 3.0, 1.0)) - 0.5) + 0.03 * (n2(vec2(az * 11.0, 4.0)) - 0.5);
   float sky = 1.0 - smoothstep(0.0, reach, max(dir.y, 0.0));
   col = mix(col, uSeaWash, sky * 0.32 * step(0.0, dir.y));
+  if (dir.y >= 0.0) {
+    float up = smoothstep(0.0, 0.42, dir.y);
+    vec3 peach = mix(vec3(1.0, 0.65, 0.49), vec3(0.72, 0.53, 0.64), up);
+    float haze = 0.92 - 0.42 * smoothstep(0.28, 0.68, dir.y);
+    col = mix(col, peach, uDusk * haze);
+  }
   if (dir.y < 0.0) {
     // The far sea: where this ray meets the water's level, outside the slab.
     float t = (uSeaY - uEye.y) / dir.y;
@@ -114,6 +121,8 @@ void main(){
     float wash = (0.55 + 0.45 * fadeAway) * fadeAway * smoothstep(0.0, 0.004, -dir.y);
     wash *= 0.92 + 0.16 * n2(hit * 0.05);
     col = mix(col, uSeaWash, clamp(wash, 0.0, 1.0) * 0.9);
+    float horizonHaze = (1.0 - smoothstep(0.004, 0.055, -dir.y)) * fadeAway * uDusk * 0.32;
+    col = mix(col, vec3(0.94, 0.63, 0.58), horizonHaze);
     // A few long swells in pencil, lying on the water, thinning out with the wash.
     float w = hit.y * 0.35 + 0.6 * n2(hit * 0.04);
     float fw = max(fwidth(w), 1e-4);
