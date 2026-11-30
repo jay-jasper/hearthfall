@@ -464,7 +464,11 @@ export function createIslandView(canvas: HTMLCanvasElement, opts: IslandOptions 
     vertexShader: surfaceVertex,
     fragmentShader: surfaceFragment,
     uniforms: surfaceUniforms,
-    depthTest: false,
+    // Depth-tested against the hero's own surfaces (same vertex shader, so equal depth): a contour of
+    // a part hidden behind another (the vest collar behind the head) no longer prints across the face.
+    // Occluding props already hollow out to ink shells, so the player stays readable behind them.
+    depthTest: true,
+    depthFunc: THREE.LessEqualDepth,
     depthWrite: false,
   });
   const heroPool = new PoolMesh(surfaceMaterial, dummy, false);

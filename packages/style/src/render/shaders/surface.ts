@@ -1009,6 +1009,10 @@ void main(){
 #ifdef RIM
   // Always-on ink contour for the player: a fresnel shell, drawn with depth testing off.
   {
+    // Soft-painted hero surfaces (head, hair, eyes, cheeks: the reserved ink ids 65533/65534) get
+    // their outer silhouette from the composite's depth edge; a fresnel shell on each rounded lock
+    // drew rings in the hair and brow-like strokes over the face.
+    if (vId.x > 0.999 && vId.y * 255.0 > 249.5) discard;
     vec3 vd = normalize(uZOrigin - vW);
     float fres = pow(1.0 - abs(dot(normalize(vN), vd)), 2.0);
     if (fres < 0.62) discard;
