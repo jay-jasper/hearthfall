@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import { ISLAND_DIMS, chunksAcross } from '@/core/dims';
 import { benchTufts } from './bench';
-import { chunkMesh, islandHeights, treeSites } from './terrain';
+import { chunkMesh, islandHeights, lookout, treeSites } from './terrain';
 
 describe('resource node schemes', () => {
   test('baking and instancing both produce one record per tuft', () => {
@@ -37,5 +37,19 @@ describe('resource node schemes', () => {
     console.log(`bench island chunks=${chunksX * chunksZ} verts=${verts} ms=${ms.toFixed(1)}`);
     expect(ms).toBeLessThan(3000);
     expect(verts).toBeGreaterThan(0);
+  });
+
+  test('building the 3×3 spawn view keeps coast refinement fast', () => {
+    const heights = islandHeights(0x5eed, ISLAND_DIMS);
+    const trees = new Set(treeSites(0x5eed, heights, ISLAND_DIMS).map((s) => s.x + s.z * ISLAND_DIMS.sizeX));
+    const spawn = lookout(heights, ISLAND_DIMS);
+    const cx = Math.floor(spawn.x / ISLAND_DIMS.chunk), cz = Math.floor(spawn.z / ISLAND_DIMS.chunk);
+    const t0 = performance.now();
+    for (let z = Math.max(0, cz - 1); z <= Math.min(9, cz + 1); z++) {
+      for (let x = Math.max(0, cx - 1); x <= Math.min(9, cx + 1); x++) chunkMesh(0x5eed, heights, ISLAND_DIMS, x, z, trees);
+    }
+    const ms = performance.now() - t0;
+    console.log(`bench spawn-coast chunks=9 ms=${ms.toFixed(1)}`);
+    expect(ms).toBeLessThan(400);
   });
 });

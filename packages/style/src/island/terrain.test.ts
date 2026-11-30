@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { ISLAND_DIMS } from '@/core/dims';
+import { ISLAND_DIMS, chunksAcross } from '@/core/dims';
 import { chunkCount, chunkMesh, heightFingerprint, islandHeights, lookout, renderHeightAt, treeSites } from './terrain';
 
 describe('placeholder island', () => {
@@ -57,5 +57,38 @@ describe('placeholder island', () => {
     expect(corner.mesh.position.length % 9).toBe(0);
     const middle = chunkMesh(0x5eed, heights, ISLAND_DIMS, 5, 5, trees);
     expect(middle.mesh.position.length).toBeGreaterThan(corner.mesh.position.length / 2);
+  });
+
+  test('the rendered coast mesh is deterministic and has valid finite attributes', () => {
+    const heights = islandHeights(0x5eed, ISLAND_DIMS);
+    const { chunksX, chunksZ } = chunksAcross(ISLAND_DIMS);
+    let coast: readonly [number, number] | undefined;
+    for (let cz = 0; cz < chunksZ && !coast; cz++) {
+      for (let cx = 0; cx < chunksX && !coast; cx++) {
+        let land = false, water = false;
+        for (let z = cz * ISLAND_DIMS.chunk; z < Math.min((cz + 1) * ISLAND_DIMS.chunk, ISLAND_DIMS.sizeZ); z++) {
+          for (let x = cx * ISLAND_DIMS.chunk; x < Math.min((cx + 1) * ISLAND_DIMS.chunk, ISLAND_DIMS.sizeX); x++) {
+            if (heights[x + z * ISLAND_DIMS.sizeX]! > 0) land = true;
+            else water = true;
+          }
+        }
+        if (land && water) coast = [cx, cz];
+      }
+    }
+    expect(coast).toBeDefined();
+    const [cx, cz] = coast!;
+    const first = chunkMesh(0x5eed, heights, ISLAND_DIMS, cx, cz, new Set()).mesh;
+    const second = chunkMesh(0x5eed, heights, ISLAND_DIMS, cx, cz, new Set()).mesh;
+    expect(first.position).toEqual(second.position);
+    expect(first.color).toEqual(second.color);
+    expect(first.pattern).toEqual(second.pattern);
+    expect(first.position.length % 9).toBe(0);
+    expect(first.normal.length).toBe(first.position.length);
+    expect(first.color.length).toBe(first.position.length);
+    expect(first.pattern.length).toBe(first.position.length / 3);
+    expect(first.inkId.length).toBe(first.position.length / 3);
+    expect(first.edge.length).toBe(first.position.length / 3);
+    expect(first.position.every(Number.isFinite)).toBe(true);
+    expect(first.normal.every(Number.isFinite)).toBe(true);
   });
 });

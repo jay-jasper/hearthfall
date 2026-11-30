@@ -277,6 +277,78 @@ function at(heights: Uint8Array, dims: WorldDims, x: number, z: number): number 
   return heights[x + z * dims.sizeX]!;
 }
 
+interface CoastMasks {
+  sizeX: number;
+  sizeZ: number;
+  fingerprint: number;
+  land: Uint8Array;
+  landBlur: Float32Array;
+  beach: Uint8Array;
+  beachBlur: Float32Array;
+}
+
+interface CoastSample {
+  x: number;
+  z: number;
+  land: number;
+  beach: number;
+}
+
+const coastMasksCache = new WeakMap<Uint8Array, CoastMasks>();
+const coastBlurWeights = [1, 4, 1] as const;
+
+function coastMasksFor(heights: Uint8Array, dims: WorldDims): CoastMasks {
+  const fingerprint = heightFingerprint(heights);
+  const cached = coastMasksCache.get(heights);
+  if (cached && cached.sizeX === dims.sizeX && cached.sizeZ === dims.sizeZ && cached.fingerprint === fingerprint) return cached;
+
+  const count = dims.sizeX * dims.sizeZ;
+  const land = new Uint8Array(count);
+  const beach = new Uint8Array(count);
+  const landBlur = new Float32Array(count);
+  const beachBlur = new Float32Array(count);
+  for (let z = 0; z < dims.sizeZ; z++) {
+    for (let x = 0; x < dims.sizeX; x++) {
+      const i = x + z * dims.sizeX;
+      land[i] = heights[i]! > 0 ? 1 : 0;
+      beach[i] = heights[i] === 1 ? 1 : 0;
+    }
+  }
+  for (let z = 0; z < dims.sizeZ; z++) {
+    for (let x = 0; x < dims.sizeX; x++) {
+      let landSum = 0;
+      let beachSum = 0;
+      for (let dz = -1; dz <= 1; dz++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          const nx = x + dx, nz = z + dz;
+          if (nx < 0 || nz < 0 || nx >= dims.sizeX || nz >= dims.sizeZ) continue;
+          const weight = coastBlurWeights[dx + 1]! * coastBlurWeights[dz + 1]!;
+          const ni = nx + nz * dims.sizeX;
+          landSum += land[ni]! * weight;
+          beachSum += beach[ni]! * weight;
+        }
+      }
+      const i = x + z * dims.sizeX;
+      landBlur[i] = landSum / 36;
+      beachBlur[i] = beachSum / 36;
+    }
+  }
+  const fields = { sizeX: dims.sizeX, sizeZ: dims.sizeZ, fingerprint, land, landBlur, beach, beachBlur };
+  coastMasksCache.set(heights, fields);
+  return fields;
+}
+
+/** Samples a cell-centred field continuously, using water outside the map. */
+function sampleMask(values: Uint8Array | Float32Array, dims: WorldDims, x: number, z: number): number {
+  const px = x - 0.5, pz = z - 0.5;
+  const x0 = Math.floor(px), z0 = Math.floor(pz);
+  const tx = px - x0, tz = pz - z0;
+  const cell = (cx: number, cz: number): number => cx < 0 || cz < 0 || cx >= dims.sizeX || cz >= dims.sizeZ ? 0 : values[cx + cz * dims.sizeX]!;
+  const a = cell(x0, z0) * (1 - tx) + cell(x0 + 1, z0) * tx;
+  const b = cell(x0, z0 + 1) * (1 - tx) + cell(x0 + 1, z0 + 1) * tx;
+  return a * (1 - tz) + b * tz;
+}
+
 export interface BuiltChunk {
   rect: ChunkRect;
   mesh: MeshData;
@@ -304,7 +376,7 @@ export function renderHeightAt(heights: Uint8Array, dims: WorldDims, x: number, 
   return (a * (1 - tx) + b * tx) * (1 - tz) + (d * (1 - tx) + c * tx) * tz;
 }
 
-/** One chunk of softly rounded terrain, shoreline water, hand-shaped grass, and dirt flecks. */
+/** One chunk of softly rounded terrain, clipped shore water, and hand-shaped grass. */
 export function chunkMesh(
   seed: number,
   heights: Uint8Array,
@@ -327,6 +399,30 @@ export function chunkMesh(
     if (y > maxY) maxY = y;
     if (z > maxZ) maxZ = z;
   };
+  const coastMasks = coastMasksFor(heights, dims);
+  const coastSampleCache = new Map<number, CoastSample>();
+  const coastSampleAt = (gx: number, gz: number): CoastSample => {
+    const qx = Math.round(gx * 4), qz = Math.round(gz * 4);
+    const onFineGrid = Math.abs(gx * 4 - qx) < 1e-5 && Math.abs(gz * 4 - qz) < 1e-5;
+    const key = qx + qz * (dims.sizeX * 4 + 1);
+    if (onFineGrid) {
+      const cached = coastSampleCache.get(key);
+      if (cached) return cached;
+    }
+    const wx = gx
+      + (smoothNoise(seed, gx * 0.11, gz * 0.11, 101) - 0.5) * 1.15
+      + (smoothNoise(seed, gx * 0.32 + 5.3, gz * 0.32 - 2.1, 102) - 0.5) * 0.56
+      + (smoothNoise(seed, gx * 0.82 - 3.7, gz * 0.82 + 6.2, 103) - 0.5) * 0.22;
+    const wz = gz
+      + (smoothNoise(seed, gx * 0.11 + 13.7, gz * 0.11 - 8.4, 104) - 0.5) * 1.15
+      + (smoothNoise(seed, gx * 0.32 - 4.4, gz * 0.32 + 3.9, 105) - 0.5) * 0.56
+      + (smoothNoise(seed, gx * 0.82 + 7.1, gz * 0.82 - 1.6, 106) - 0.5) * 0.22;
+    const land = sampleMask(coastMasks.landBlur, dims, wx, wz) * 0.9 + sampleMask(coastMasks.land, dims, wx, wz) * 0.1;
+    const beach = sampleMask(coastMasks.beachBlur, dims, wx, wz) * 0.9 + sampleMask(coastMasks.beach, dims, wx, wz) * 0.1;
+    const value = { x: gx, z: gz, land, beach };
+    if (onFineGrid) coastSampleCache.set(key, value);
+    return value;
+  };
   const cornerHeight = (gx: number, gz: number): number => {
     let sum = 0;
     for (const dz of [-1, 0]) for (const dx of [-1, 0]) {
@@ -336,21 +432,7 @@ export function chunkMesh(
     return sum * 0.25;
   };
   const corner = (gx: number, gz: number): [number, number, number] => {
-    const around = [at(heights, dims, gx - 1, gz - 1), at(heights, dims, gx, gz - 1), at(heights, dims, gx, gz), at(heights, dims, gx - 1, gz)];
-    const shore = around.some((h) => h === 0) && around.some((h) => h > 0);
-    const shoreWobble = shore ? 0.1 : 0.055;
-    const randomX = ((hash(seed, gx, gz, 91) % 10000) / 10000 - 0.5) * shoreWobble;
-    const randomZ = ((hash(seed, gx, gz, 92) % 10000) / 10000 - 0.5) * shoreWobble;
-    const coastX = (smoothNoise(seed, gx * 0.12, gz * 0.12, 94) - 0.5) * 1.25
-      + (smoothNoise(seed, gx * 0.34, gz * 0.34, 95) - 0.5) * 0.62
-      + (smoothNoise(seed, gx * 0.78, gz * 0.78, 96) - 0.5) * 0.22;
-    const coastZ = (smoothNoise(seed, gx * 0.12 + 11.3, gz * 0.12 - 4.7, 97) - 0.5) * 1.25
-      + (smoothNoise(seed, gx * 0.34 + 5.2, gz * 0.34 + 8.1, 98) - 0.5) * 0.62
-      + (smoothNoise(seed, gx * 0.78 - 2.3, gz * 0.78 + 6.4, 99) - 0.5) * 0.22;
-    const jx = shore ? coastX + randomX : randomX;
-    const jz = shore ? coastZ + randomZ : randomZ;
-    const noise = ((hash(seed, gx, gz, 93) % 1000) / 1000 - 0.5) * 0.025;
-    return [gx + jx, cornerHeight(gx, gz) + noise, gz + jz];
+    return [gx, cornerHeight(gx, gz), gz];
   };
   const normalAt = (gx: number, gz: number): [number, number, number] => {
     const dx = (cornerHeight(gx + 1, gz) - cornerHeight(gx - 1, gz)) * 0.5;
@@ -364,77 +446,134 @@ export function chunkMesh(
     const edge = [edges[0], edges[1], edges[2], edges[0], edges[2], edges[3]];
     for (let i = 0; i < 6; i++) vert(e, p[i]![0], p[i]![1], p[i]![2], n[i]![0], n[i]![1], n[i]![2], color, pattern, ink, 0, edge[i]!);
   };
-  const waterEdgeAt = (gx: number, gz: number): number => {
-    let distance = EDGE_FAR;
-    for (let dz = -4; dz <= 4; dz++) {
-      for (let dx = -4; dx <= 4; dx++) {
-        const cellX = Math.floor(gx) + dx;
-        const cellZ = Math.floor(gz) + dz;
-        if (at(heights, dims, cellX, cellZ) <= 0) continue;
-        distance = Math.min(distance, Math.max(0, Math.hypot(gx - (cellX + 0.5), gz - (cellZ + 0.5)) - 0.5));
-      }
-    }
-    return Math.min(EDGE_FAR, distance);
+  const shoreLevel = 0.48;
+  const smooth01 = (a: number, b: number, x: number): number => {
+    const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
+    return t * t * (3 - 2 * t);
   };
-  const beachDistanceAt = (gx: number, gz: number): number => {
-    let distance = EDGE_FAR;
-    for (let dz = -4; dz <= 4; dz++) {
-      for (let dx = -4; dx <= 4; dx++) {
-        const cellX = Math.floor(gx) + dx;
-        const cellZ = Math.floor(gz) + dz;
-        if (at(heights, dims, cellX, cellZ) !== 1) continue;
-        distance = Math.min(distance, Math.max(0, Math.hypot(gx - (cellX + 0.5), gz - (cellZ + 0.5)) - 0.62));
-      }
-    }
-    return Math.min(EDGE_FAR, distance);
+  const waterDistanceAt = (sample: CoastSample): number => Math.abs(shoreLevel - sample.land) * 6;
+  const beachDistanceAt = (sample: CoastSample): number => Math.max(0, (0.45 - sample.beach) * 8);
+  const sandBlendAt = (sample: CoastSample): number => {
+    const distance = Math.max(0, (sample.land - shoreLevel) * 6);
+    const shoreSand = 1 - smooth01(0.08, 2.45, distance);
+    const beachSand = smooth01(0.04, 0.48, sample.beach);
+    return Math.max(shoreSand, beachSand);
   };
-  const seaDistanceAt = (gx: number, gz: number): number => {
-    let distance = EDGE_FAR;
-    for (let dz = -4; dz <= 4; dz++) {
-      for (let dx = -4; dx <= 4; dx++) {
-        const cellX = Math.floor(gx) + dx;
-        const cellZ = Math.floor(gz) + dz;
-        if (at(heights, dims, cellX, cellZ) !== 0) continue;
-        distance = Math.min(distance, Math.max(0, Math.hypot(gx - (cellX + 0.5), gz - (cellZ + 0.5)) - 0.5));
+  const terrainHeightAt = (sample: CoastSample): number => {
+    const raw = renderHeightAt(heights, dims, sample.x, sample.z);
+    const rise = smooth01(shoreLevel, 0.86, sample.land);
+    return seaY + (raw - seaY) * rise;
+  };
+  const terrainNormalAt = (x: number, z: number): [number, number, number] => {
+    const step = 0.25;
+    const dx = (terrainHeightAt(coastSampleAt(x + step, z)) - terrainHeightAt(coastSampleAt(x - step, z))) / (step * 2);
+    const dz = (terrainHeightAt(coastSampleAt(x, z + step)) - terrainHeightAt(coastSampleAt(x, z - step))) / (step * 2);
+    const len = Math.hypot(dx, 1, dz);
+    return [-dx / len, 1 / len, -dz / len];
+  };
+  const clipTriangle = (triangle: readonly CoastSample[], keepLand: boolean): CoastSample[] => {
+    const output: CoastSample[] = [];
+    const inside = (v: CoastSample): boolean => keepLand ? v.land >= shoreLevel : v.land <= shoreLevel;
+    const intersect = (a: CoastSample, b: CoastSample): CoastSample => {
+      const t = (shoreLevel - a.land) / (b.land - a.land);
+      return {
+        x: a.x + (b.x - a.x) * t,
+        z: a.z + (b.z - a.z) * t,
+        land: shoreLevel,
+        beach: a.beach + (b.beach - a.beach) * t,
+      };
+    };
+    let previous = triangle[triangle.length - 1]!;
+    let previousInside = inside(previous);
+    for (const current of triangle) {
+      const currentInside = inside(current);
+      if (currentInside) {
+        if (!previousInside) output.push(intersect(previous, current));
+        output.push(current);
+      } else if (previousInside) output.push(intersect(previous, current));
+      previous = current;
+      previousInside = currentInside;
+    }
+    return output;
+  };
+  const emitClippedPolygon = (polygon: readonly CoastSample[], water: boolean, rock = false): void => {
+    if (polygon.length < 3) return;
+    const averageSand = polygon.reduce((sum, v) => sum + sandBlendAt(v), 0) / polygon.length;
+    const pattern = water ? PATTERN.water : rock ? PATTERN.rock : averageSand > 0.74 ? PATTERN.sand : PATTERN.grass;
+    const ink = water ? INK.water : rock ? INK.rockTop : INK.grass;
+    const triangleCount = polygon.length - 2;
+    for (let i = 0; i < triangleCount; i++) {
+      const samples = [polygon[0]!, polygon[i + 1]!, polygon[i + 2]!] as const;
+      const area = (samples[1].x - samples[0].x) * (samples[2].z - samples[0].z)
+        - (samples[1].z - samples[0].z) * (samples[2].x - samples[0].x);
+      if (Math.abs(area) < 1e-7) continue;
+      for (const sample of samples) {
+        const y = water ? seaY : terrainHeightAt(sample);
+        const normal = water ? [0, 1, 0] as const : terrainNormalAt(sample.x, sample.z);
+        const color = water ? COL.sea : rock ? COL.rockTop : mixRgb(COL.grass, COL.sand, sandBlendAt(sample));
+        const edge = water ? waterDistanceAt(sample) : pattern === PATTERN.sand ? waterDistanceAt(sample) : beachDistanceAt(sample);
+        vert(e, sample.x, y, sample.z, normal[0], normal[1], normal[2], color, pattern, ink, 0, edge);
+        grow(sample.x, y, sample.z);
       }
     }
-    return Math.min(EDGE_FAR, distance);
   };
   const tuftCells = new Set((tufts ?? []).map((t) => Math.floor(t.x) + Math.floor(t.z) * dims.sizeX));
   for (let z = rect.z0; z <= rect.z1; z++) {
     for (let x = rect.x0; x <= rect.x1; x++) {
       const h = at(heights, dims, x, z);
-      if (h === 0) {
-        const p0 = corner(x, z + 1), p1 = corner(x + 1, z + 1), p2 = corner(x + 1, z), p3 = corner(x, z);
-        // The water is one calm sea plane; only its shoreline vertices wander slightly.
-        p0[1] = p1[1] = p2[1] = p3[1] = seaY;
+      const p0 = coastSampleAt(x, z + 1), p1 = coastSampleAt(x + 1, z + 1);
+      const p2 = coastSampleAt(x + 1, z), p3 = coastSampleAt(x, z);
+      const centerField = coastSampleAt(x + 0.5, z + 0.5);
+      const fieldSamples = [p0, p1, p2, p3, centerField];
+      const minLand = Math.min(...fieldSamples.map((v) => v.land));
+      const maxLand = Math.max(...fieldSamples.map((v) => v.land));
+      const minBeach = Math.min(...fieldSamples.map((v) => v.beach));
+      const maxBeach = Math.max(...fieldSamples.map((v) => v.beach));
+      const refine = (minLand < 0.985 && maxLand > 0.015) || (minBeach < 0.965 && maxBeach > 0.035);
+
+      if (refine) {
+        const divisions = 4;
+        for (let sz = 0; sz < divisions; sz++) {
+          for (let sx = 0; sx < divisions; sx++) {
+            const x0 = x + sx / divisions, x1 = x + (sx + 1) / divisions;
+            const z0 = z + sz / divisions, z1 = z + (sz + 1) / divisions;
+            const q0 = coastSampleAt(x0, z1), q1 = coastSampleAt(x1, z1);
+            const q2 = coastSampleAt(x1, z0), q3 = coastSampleAt(x0, z0);
+            for (const tri of [[q0, q1, q2], [q0, q2, q3]] as const) {
+              emitClippedPolygon(clipTriangle(tri, false), true);
+              emitClippedPolygon(clipTriangle(tri, true), false, h >= 4);
+            }
+          }
+        }
+      } else if (h === 0) {
+        const a = corner(x, z + 1), b = corner(x + 1, z + 1);
+        const c = corner(x + 1, z), d = corner(x, z);
+        a[1] = b[1] = c[1] = d[1] = seaY;
         smoothQuad(
-          [p0, p1, p2, p3],
+          [a, b, c, d],
           [[0, 1, 0], [0, 1, 0], [0, 1, 0], [0, 1, 0]],
           COL.sea,
           PATTERN.water,
           INK.water,
-          [waterEdgeAt(x, z + 1), waterEdgeAt(x + 1, z + 1), waterEdgeAt(x + 1, z), waterEdgeAt(x, z)],
+          [waterDistanceAt(p0), waterDistanceAt(p1), waterDistanceAt(p2), waterDistanceAt(p3)],
         );
-        grow(p0[0], seaY, p0[2]);
-        grow(p2[0], seaY, p2[2]);
-        continue;
+        grow(a[0], seaY, a[2]);
+        grow(c[0], seaY, c[2]);
+      } else {
+        const beach = h === 1;
+        const rock = h >= 4;
+        const topColor = rock ? COL.rockTop : beach ? COL.sand : COL.grass;
+        const topPat = rock ? PATTERN.rock : beach ? PATTERN.sand : PATTERN.grass;
+        const topInk = rock ? INK.rockTop : INK.grass;
+        const edge = beach
+          ? [waterDistanceAt(p0), waterDistanceAt(p1), waterDistanceAt(p2), waterDistanceAt(p3)]
+          : [beachDistanceAt(p0), beachDistanceAt(p1), beachDistanceAt(p2), beachDistanceAt(p3)];
+        const a = corner(x, z + 1), b = corner(x + 1, z + 1);
+        const c = corner(x + 1, z), d = corner(x, z);
+        smoothQuad([a, b, c, d], [normalAt(x, z + 1), normalAt(x + 1, z + 1), normalAt(x + 1, z), normalAt(x, z)], topColor, topPat, topInk, edge);
+        grow(a[0], a[1], a[2]);
+        grow(c[0], c[1], c[2]);
       }
-      const beach = h === 1;
-      const rock = h >= 4;
-      const coastBlend = h === 2 ? Math.max(0, 1 - waterEdgeAt(x + 0.5, z + 0.5) / 4) * 0.3 : 0;
-      const topColor = rock ? COL.rockTop : beach ? COL.sand : mixRgb(COL.grass, COL.sand, coastBlend);
-      const topPat = rock ? PATTERN.rock : beach ? PATTERN.sand : PATTERN.grass;
-      const topInk = rock ? INK.rockTop : INK.grass;
-      const p0 = corner(x, z + 1), p1 = corner(x + 1, z + 1), p2 = corner(x + 1, z), p3 = corner(x, z);
-      const edge = h === 1
-        ? [seaDistanceAt(x, z + 1), seaDistanceAt(x + 1, z + 1), seaDistanceAt(x + 1, z), seaDistanceAt(x, z)]
-        : h >= 2
-          ? [beachDistanceAt(x, z + 1), beachDistanceAt(x + 1, z + 1), beachDistanceAt(x + 1, z), beachDistanceAt(x, z)]
-          : undefined;
-      smoothQuad([p0, p1, p2, p3], [normalAt(x, z + 1), normalAt(x + 1, z + 1), normalAt(x + 1, z), normalAt(x, z)], topColor, topPat, topInk, edge);
-      grow(p0[0], p0[1], p0[2]);
-      grow(p2[0], p2[1], p2[2]);
       if (h >= 2 && !trees.has(x + z * dims.sizeX) && !tuftCells.has(x + z * dims.sizeX) && hash(seed, x, z, 11) % 10 === 0) {
         const gx = x + 0.35 + ((hash(seed, x, z, 12) % 40) / 100);
         const gz = z + 0.35 + ((hash(seed, x, z, 13) % 40) / 100);
