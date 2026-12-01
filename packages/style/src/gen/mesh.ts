@@ -78,6 +78,7 @@ export const PATTERN = {
   planksAcross: 26, // wood boards running along z (`planks` run along x)
   beam: 27, //         a shaft of light: translucent, never inked, fading along `edge` (0 at the source)
   fire: 29, //         a warm, self-lit flame with a time-varying ember flicker
+  hair: 30, //         painted like `none`, but its rim frays into a soft fuzz (小灯's hair)
 } as const;
 export type PatternId = (typeof PATTERN)[keyof typeof PATTERN];
 

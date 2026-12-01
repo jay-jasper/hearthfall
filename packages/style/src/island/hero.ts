@@ -69,7 +69,7 @@ const SPHERE_FINE: readonly (readonly [number, number])[] = Array.from({ length:
 });
 
 function ellipsoidFine(b: MeshBuilder, x: number, y: number, z: number, rx: number, ry: number, rz: number, color: string, ink: number, segments = 20): void {
-  b.setColor(color).setPattern(PATTERN.none).setInkId(ink).setSway(0);
+  b.setColor(color).setPattern(PATTERN.hair).setInkId(ink).setSway(0);
   b.at(translation(x, y, z), () => {
     b.scale(rx, ry, rz);
     b.lathe(SPHERE_FINE, { segments, smooth: true });
@@ -83,7 +83,7 @@ const LOCK: readonly (readonly [number, number])[] = [[0, -0.1], [0.7, 0.02], [1
 function lock(b: MeshBuilder, root: readonly [number, number, number], dir: readonly [number, number, number], len: number, w: number, color: string): void {
   const alpha = Math.acos(Math.max(-1, Math.min(1, dir[1])));
   const beta = Math.atan2(-dir[2], dir[0]);
-  b.setColor(color).setPattern(PATTERN.none).setInkId(SOFT_HERO_INNER_INK).setSway(0);
+  b.setColor(color).setPattern(PATTERN.hair).setInkId(SOFT_HERO_INNER_INK).setSway(0);
   b.at(translation(root[0], root[1], root[2]), () => {
     b.rotateY(beta);
     b.rotateZ(-alpha);

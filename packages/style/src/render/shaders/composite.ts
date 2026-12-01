@@ -506,7 +506,7 @@ void main(){
       vec4 si = texture(tId, vUv + o);
       float other = step(0.5 / 255.0, abs(si.z - sid.z) + abs(si.w - sid.w)) * step(0.5 / 255.0, si.z + si.w);
       float soft = softInk(si) * softInk(sid);
-      rim += other * (1.0 - 0.7 * soft);
+      rim += other * (1.0 - soft);      // (none between soft-painted parts: hair locks, grass blades)
       bleed += texture(tColor, vUv + o * 0.6).rgb * other;
     }
     rim *= 0.25;
