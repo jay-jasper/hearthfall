@@ -513,25 +513,31 @@ void main(){
     // Along two axes only, warm to cool and yellow-green to blue-green, so no region turns grey.
     vec2 reg = n3(wp * 0.06 + 13.0).xy - 0.5;
     g *= 1.0 + (reg.x * vec3(0.12, 0.02, -0.1) + reg.y * vec3(-0.06, 0.07, 0.02)) * amt;
-    // Blooms: big washes, a few strides across, each with its own load of pigment and a hard ragged
-    // edge where it dried (the cauliflower edge of a wash run into a wetter one), smaller ones inside.
-    float bn = (n3(wp * 0.3 + 3.0).w - 0.5) * 0.62 + (n3(wp * 0.95 + 8.0).w - 0.5) * 0.28 + wOct(wp, 3.1, pxw, 2) * 0.16;
-    float bw = max(0.035, fwidth(bn) * 1.5);
-    float blob = smoothstep(-bw, bw, bn);
-    float bloomEdge = 1.0 - smoothstep(0.0, bw * 1.6, abs(bn + 0.012));
+    // Glazes: three thin, see-through layers of the same paint laid one over another, each soft-edged
+    // and each a shade warmer or cooler, so where they overlap the wash deepens in steps you can see
+    // through, as in a painting built up in sittings (no hard blotches). Only the broadest leaves a
+    // fine dried line along its edge, where the pigment crept to the rim.
+    float l1n = n3(wp * 0.22 + 3.0).w, l2n = n3(wp * 0.62 + 8.0).w, l3n = 0.5 + wOct(wp, 1.6, pxw, 2);
+    float G1 = smoothstep(0.36, 0.72, l1n), G2 = smoothstep(0.4, 0.7, l2n), G3 = smoothstep(0.4, 0.66, l3n);
+    vec3 glaze = mix(vec3(1.0), vec3(0.9, 0.88, 0.82), G1 * amt)
+               * mix(vec3(1.0), vec3(0.89, 0.92, 0.95), G2 * amt)
+               * mix(vec3(1.0), vec3(0.93), G3 * amt);
+    float lw = max(0.01, fwidth(l1n) * 1.2);
+    float bloomEdge = (1.0 - smoothstep(0.0, lw, abs(l1n - 0.7))) * (0.4 + 0.6 * n3(wp * 2.7 + 4.0).x);
     // Brush direction: long soft streaks laid across the slope (along x and z, short across y).
     vec3 bp = vec3(wp.x * 0.9 + wp.z * 0.35, wp.y * 5.0, (wp.z - wp.x * 0.4) * 0.9);
     float stroke = wOct(bp, 1.1, pxw * 3.0, 1);
-    float wash = (blob - 0.5) * 0.1 + bn * 0.2 + stroke * 0.15;
+    // (the glazes darken by about a tenth on the average; the paper between them is that much lighter)
+    float wash = 0.12 - (G1 * 0.11 + G2 * 0.09 + G3 * 0.07) + stroke * 0.13;
     // Granulation: the pigment settles in the paper's tooth, more in the deep washes than the pale.
     float tooth = h1(floor(fc * 0.7)) * 0.5 + n2(fc * 0.37) * 0.5 - 0.5;
     float gran = tooth * mix(0.17, 0.07, smoothstep(0.15, 0.7, lum0));
-    // Two rings of taps. The outer one (three to seven pixels) finds where this wash meets another:
+    // Two rings of taps. The outer one (two to four pixels) finds where this wash meets another:
     // its pigment dries into a dark rim just inside, and the neighbour's colour runs over. The inner
     // one (one and a half to four) finds the outline: the paint stops short of the pen there, a thin
     // uneven line of paper between them. Both radii wander with the world, so no band is even.
     float nr = n3(wp * 2.3 + 5.0).x;
-    vec2 rr = (3.0 + 4.0 * nr) * uPR / uOut;
+    vec2 rr = (2.0 + 2.2 * nr) * uPR / uOut;
     vec2 rg = (1.5 + 2.6 * n3(wp * 3.1 + 9.0).y) * uPR / uOut;
     float rim = 0.0, gap = 0.0;
     vec3 bleed = vec3(0.0);
@@ -552,17 +558,17 @@ void main(){
     gap = min(gap * 0.5, 1.0);
     float wet = rim * (0.55 + 0.9 * n3(wp * 1.3 + 2.0).y) * amt;
     vec3 g0 = g;
-    g *= 1.0 + (wash + gran) * amt;
-    g *= 1.0 - bloomEdge * 0.09 * amt * (1.0 - thin);
+    g *= glaze * (1.0 + (0.12 + stroke * 0.13 + gran) * amt);
+    g *= 1.0 - bloomEdge * 0.05 * amt * (1.0 - thin);
     // where the pigment pooled it is richer, not greyer: a dark bloom gains a little chroma
     float l1 = dot(g, LUM);
-    g = max(mix(vec3(l1), g, 1.0 - clamp((wash - bloomEdge * 0.09) * amt, -0.35, 0.35) * 2.2), 0.0);
+    g = max(mix(vec3(l1), g, 1.0 - clamp((wash - bloomEdge * 0.05) * amt, -0.3, 0.3) * 1.8), 0.0);
     // the rim: darker and a touch richer, as dried pigment is
-    g = mix(g, g * g / max(lum0, 0.05) * 0.9, clamp(wet * 0.8, 0.0, 0.55));
+    g = mix(g, g * g / max(lum0, 0.05) * 0.92, clamp(wet * 0.6, 0.0, 0.38));
     // the run: the neighbour's (ungraded) colour shifted to this pixel's light
     vec3 nb = bleed / max(1.0, rim * 4.0);
     nb = nb * (lum0 / max(dot(nb, LUM), 0.05));
-    g = mix(g, clamp(nb, 0.0, 1.2), clamp(wet * 0.4, 0.0, 0.32) * step(0.001, rim));
+    g = mix(g, clamp(nb, 0.0, 1.2), clamp(wet * 0.35, 0.0, 0.26) * step(0.001, rim));
     g = max(g, g0 * 0.55);
     // Paper left white. On faces turned to the light the pigment thins and the paper shows through
     // in ragged patches; and inside an outline the wash stops short of the pen. Not on blades and
