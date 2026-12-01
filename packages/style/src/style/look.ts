@@ -42,6 +42,8 @@ export const LOOK = defineStyle(
     pencil: 1,
     /** Paper grain strength. */
     paper: 1,
+    /** Watercolour: blooms, wet edges, colour runs and paper left white (0 off, 1 the storybook, 2 loose). */
+    watercolor: 1,
     /** Grounding: the contact tone, cover shade and short cast shadow that sit pieces on the ground. 0 is off. */
     ground: 0.85,
     /** How much of its blue the sea keeps under a warm dusk tint (0 lets it go grey, 1 keeps its hue). */
@@ -68,6 +70,7 @@ export const LOOK = defineStyle(
     hatchSpacing: [3, 12, 0.5],
     pencil: [0, 1.5, 0.05],
     paper: [0, 2, 0.05],
+    watercolor: [0, 2, 0.05],
     ground: [0, 1.5, 0.05],
     seaKeep: [0, 2, 0.05],
     slabShadow: [0, 0.4, 0.01],

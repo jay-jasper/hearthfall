@@ -221,6 +221,7 @@ export function createIslandView(canvas: HTMLCanvasElement, opts: IslandOptions 
     uFoam: v3(),
     uSeaKeep: { value: new THREE.Vector3(1, 1, 1) },
     uStoneKeep: { value: new THREE.Vector3(1, 1, 1) },
+    uStoneShade: { value: new THREE.Vector3(1, 1, 1) },
     uSeaY: { value: dims.seaY },
     uWhite: v3(),
     uTimber: v3(),
@@ -343,6 +344,7 @@ export function createIslandView(canvas: HTMLCanvasElement, opts: IslandOptions 
     uWobble: { value: LOOK.wobble },
     uBoil: { value: LOOK.boil },
     uPaperAmt: { value: LOOK.paper },
+    uWater: { value: LOOK.watercolor },
     uInk: v3(),
     uTint: v3(),
     uLift: v3(),
@@ -725,18 +727,24 @@ export function createIslandView(canvas: HTMLCanvasElement, opts: IslandOptions 
       const low = Math.min(grade.tint[0], grade.tint[1], grade.tint[2]);
       const keep = (channel: number): number => 1 + warm * ((low / Math.max(1e-3, grade.tint[channel]!)) ** (LOOK.seaKeep * 2.2) - 1);
       su.uSeaKeep.value.set(keep(0) * grade.sea, keep(1) * grade.sea, keep(2) * grade.sea);
-      // Stone through a dusk: the rose light, violet shade and lift together turn a grey lilac. Bare rock
-      // is pre-tinted so that, graded, it lands on a warm grey of the same brightness.
+      // Stone through a dusk: the rose light, the violet shade and the violet lift together turn a grey
+      // lilac. Bare rock is pre-tinted, one factor for its lit faces and one for its shaded ones, so
+      // that graded (times the light or the shade, plus the lift) it lands on a warm grey.
       {
         const dusk = timeSignal.part === 'dusk' ? 1 : timeSignal.part === 'dawn' ? 0.4 : 0;
-        const avg = [0, 1, 2].map((c) => 0.5 * (grade.tint[c]! + grade.shade[c]!));
-        const lumA = 0.299 * avg[0]! + 0.587 * avg[1]! + 0.114 * avg[2]!;
-        // (aimed past the warm grey: the grade's chroma push and its violet lift still act after this)
-        const aim = [1.03, 1.1, 0.84];
-        const raw = [0, 1, 2].map((c) => (lumA * aim[c]!) / Math.max(1e-3, avg[c]!));
-        const lumK = (0.299 * raw[0]! * avg[0]! + 0.587 * raw[1]! * avg[1]! + 0.114 * raw[2]! * avg[2]!) / Math.max(1e-3, lumA);
-        const k = (c: number): number => 1 + dusk * (raw[c]! / lumK - 1);
-        su.uStoneKeep.value.set(k(0), k(1), k(2));
+        const aim = [1.06, 1.0, 0.86];
+        const x = 0.36; //                      a mid stone, as the grade sees it
+        const keepFor = (t: readonly number[], out: THREE.Vector3): void => {
+          const graded = [0, 1, 2].map((c) => x * t[c]! + grade.lift[c]!);
+          const L = 0.299 * graded[0]! + 0.587 * graded[1]! + 0.114 * graded[2]!;
+          const raw = [0, 1, 2].map((c) => Math.max(0.5, (L * aim[c]! - grade.lift[c]!) / Math.max(1e-3, x * t[c]!)));
+          const after = [0, 1, 2].map((c) => x * t[c]! * raw[c]! + grade.lift[c]!);
+          const norm = L / Math.max(1e-3, 0.299 * after[0]! + 0.587 * after[1]! + 0.114 * after[2]!);
+          const k = (c: number): number => 1 + dusk * (raw[c]! * norm - 1);
+          out.set(k(0), k(1), k(2));
+        };
+        keepFor(grade.tint, su.uStoneKeep.value);
+        keepFor(grade.shade, su.uStoneShade.value);
       }
 
       skyUniforms.uPaper.value.set(paper[0], paper[1], paper[2]);
@@ -765,6 +773,7 @@ export function createIslandView(canvas: HTMLCanvasElement, opts: IslandOptions 
       cu.uWeights.value.set(LOOK.inkSilhouette, LOOK.inkSeam, LOOK.inkCrease);
       cu.uWobble.value = LOOK.wobble;
       cu.uPaperAmt.value = LOOK.paper;
+      cu.uWater.value = LOOK.watercolor;
       cu.uInk.value.set(grade.ink[0], grade.ink[1], grade.ink[2]);
       cu.uTint.value.set(grade.tint[0], grade.tint[1], grade.tint[2]);
       cu.uLift.value.set(grade.lift[0], grade.lift[1], grade.lift[2]);
