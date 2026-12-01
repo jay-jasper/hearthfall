@@ -5,10 +5,12 @@
 import * as THREE from 'three';
 import { CELL_H, chunksAcross, groundMapFor, ISLAND_DIMS, type WorldDims } from '@/core/dims';
 import { hash } from '@/core/rand';
-import { meshBounds, parseColor } from '@/gen/mesh';
+import { meshBounds, parseColor, type MeshData } from '@/gen/mesh';
 import { heroMatrices, heroParts, type HeroPose } from '@/island/hero';
-import { berryBushMesh, broadleafMesh, hearthMesh, pineMesh, rockMesh } from '@/island/props';
-import { chunkMesh, islandHeights, lookout, renderHeightAt, treeSites } from '@/island/terrain';
+import type { Mat4 } from '@/core/mat4';
+import { benchMesh, berryBushMesh, broadleafMesh, firepitMesh, hearthMesh, heldToolMesh, pineMesh, rockMesh, saplingMesh, stumpMesh, type HeldTool } from '@/island/props';
+import { compose, scaling, translation } from '@/core/mat4';
+import { chunkMesh, islandHeights, lookout, renderHeightAt, treeSites, tuftMesh } from '@/island/terrain';
 import { CLEAR, SUMMER } from '@/life/season';
 import type { DayPart } from '@/life/api';
 import { partPhases, timeAt } from '@/life/signals';
@@ -54,6 +56,32 @@ export interface IslandProp {
   x: number;
   z: number;
   species?: 'broadleaf' | 'pine';
+  /** Trees: unset is full grown. */
+  stage?: 'sapling' | 'small' | 'big';
+  /** Grass and berry bushes that have been picked bare. */
+  picked?: boolean;
+  /** Campfires: burning (false shows charred logs). Unset counts as lit. */
+  lit?: boolean;
+}
+
+/** The fire whose light and flame the view draws (one at a time: the one nearest 小灯). */
+export interface IslandFire {
+  x: number;
+  z: number;
+  /** 0–1: how big the flame and how far its light reach. */
+  strength: number;
+  /** False for a torch: light only, no flame, halo or motes on the ground. */
+  flame?: boolean;
+  /** Height of the light; default just above the ground. */
+  y?: number;
+}
+
+/** A placement preview: drawn as a hollow ink shell, tinted red where it cannot go. */
+export interface IslandGhost {
+  kind: 'campfire' | 'firepit' | 'bench' | 'sapling';
+  x: number;
+  z: number;
+  ok: boolean;
 }
 
 export interface IslandContent {
@@ -88,6 +116,15 @@ export interface IslandView {
   setOccluders(ids: readonly number[]): void;
   /** Ray through a CSS pixel of the canvas, from the latest frame. */
   ray(x: number, y: number): IslandRay | null;
+  /** Where that ray first meets the ground, in world x/z. */
+  groundPoint(x: number, y: number): { x: number; z: number } | null;
+  /** Adds a prop or redraws one whose state changed (same id). */
+  setProp(prop: IslandProp): void;
+  removeProp(id: number): void;
+  setFire(fire: IslandFire | null): void;
+  /** The tool in 小灯's right hand, or none. */
+  setHeld(tool: HeldTool | null): void;
+  setGhost(ghost: IslandGhost | null): void;
   cyclePart(): DayPart;
   drag(dx: number, dy: number): void;
   zoom(deltaY: number): void;
@@ -107,6 +144,8 @@ export interface IslandOptions {
   content?: IslandContent;
   /** Device pixels per CSS pixel. Default min(devicePixelRatio, 2). */
   pixelRatio?: number;
+  /** Add a lit campfire beside the spawn when the content has none. Default true; the game places its own. */
+  hearth?: boolean;
 }
 
 const srgbToLinear = (c: number): number => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
@@ -202,6 +241,7 @@ export function createIslandView(canvas: HTMLCanvasElement, opts: IslandOptions 
     uLight: { value: new THREE.Vector3(...LIGHT) },
     uFirePos: v3(),
     uFirePower: { value: 0 },
+    uFireReach: { value: 4.2 },
     uSlab: { value: 3 },
     uMapHalf: { value: new THREE.Vector2(dims.sizeX / 2, dims.sizeZ / 2) },
     uPx: { value: pixelRatio },
@@ -400,7 +440,7 @@ export function createIslandView(canvas: HTMLCanvasElement, opts: IslandOptions 
   persp.matrixAutoUpdate = false;
 
   let grounded = false;
-  const content = withHearth(opts.content ?? legacyContent(seed, dims), dims);
+  const content = opts.hearth === false ? opts.content ?? legacyContent(seed, dims) : withHearth(opts.content ?? legacyContent(seed, dims), dims);
   const heights = content.heights;
   const hearth = content.props.find((prop) => prop.kind === 'campfire') ?? { x: content.spawn.x, z: content.spawn.z };
   const firePosition = new THREE.Vector3(hearth.x, renderHeightAt(heights, dims, hearth.x, hearth.z) + 0.12, hearth.z);
@@ -408,6 +448,15 @@ export function createIslandView(canvas: HTMLCanvasElement, opts: IslandOptions 
   // Translucent effects render after the ink composite into the single-colour canvas.
   // This keeps them out of the world's color/id MRT, where id-zero pixels are discarded.
   const fireEffects = createFireEffects(effectScene, firePosition, hash(seed, 'fireflies'));
+  let fireNow: IslandFire | null = content.props.some((prop) => prop.kind === 'campfire') ? { x: hearth.x, z: hearth.z, strength: 1 } : null;
+  const placeFire = (): void => {
+    if (!fireNow) return;
+    const y = fireNow.y ?? renderHeightAt(heights, dims, fireNow.x, fireNow.z) + 0.12;
+    firePosition.set(fireNow.x, y, fireNow.z);
+    surfaceUniforms.uFirePos.value.copy(firePosition);
+    fireEffects.moveTo(firePosition);
+  };
+  placeFire();
   const propsByChunk = new Map<string, IslandProp[]>();
   for (const prop of content.props) {
     const key = `${Math.floor(prop.x / dims.chunk)},${Math.floor(prop.z / dims.chunk)}`;
@@ -421,7 +470,61 @@ export function createIslandView(canvas: HTMLCanvasElement, opts: IslandOptions 
   const dummy = new THREE.MeshBasicMaterial();
   const builtKeys = new Set<string>();
   const occluders: { id: number; slot: number; x: number; z: number }[] = [];
-  const fades = new Map<number, number>();
+  const fadeOf = new Map<number, number>();
+
+  const pools = new Map<string, PoolMesh>();
+  /** Where each drawn prop lives: its chunk and its slot (0 for grass, which never fades). */
+  const drawn = new Map<number, { chunk: string; slot: number }>();
+  const chunkKeyOf = (x: number, z: number): string => `${Math.floor(x / dims.chunk)},${Math.floor(z / dims.chunk)}`;
+
+  const meshFor = (prop: IslandProp): MeshData => {
+    const gy = renderHeightAt(heights, dims, prop.x, prop.z);
+    const species = prop.species ?? (hash(seed, prop.id, 'tree-species') % 2 === 0 ? 'broadleaf' : 'pine');
+    switch (prop.kind) {
+      case 'tree': {
+        if (prop.stage === 'sapling') return saplingMesh(prop.x, prop.z, gy, species === 'pine', prop.id);
+        const treeScale = (0.88 + (prop.id % 5) * 0.045) * (prop.stage === 'small' ? 0.58 : 1);
+        return species === 'broadleaf' ? broadleafMesh(prop.x, prop.z, gy, treeScale) : pineMesh(prop.x, prop.z, gy, treeScale);
+      }
+      case 'berry':
+        return berryBushMesh(prop.x, prop.z, gy, 0.88 + (prop.id % 4) * 0.08, !prop.picked);
+      case 'campfire':
+        return hearthMesh(prop.x, prop.z, gy, prop.lit === false);
+      case 'firepit':
+        return firepitMesh(prop.x, prop.z, gy, prop.lit === false);
+      case 'bench':
+        return benchMesh(prop.x, prop.z, gy, (hash(seed, prop.id, 'yaw') % 4) * (Math.PI / 2) + 0.3);
+      case 'stump':
+        return stumpMesh(prop.x, prop.z, gy, prop.id);
+      case 'grass':
+        return tuftMesh(seed, heights, dims, prop.x, prop.z, prop.picked);
+      case 'rock':
+        return rockMesh(prop.x, prop.z, gy);
+    }
+  };
+  const fades = (prop: IslandProp): boolean => prop.kind === 'tree' ? prop.stage !== 'sapling' : prop.kind === 'rock' || prop.kind === 'berry' || prop.kind === 'bench';
+
+  const putProp = (key: string, pool: PoolMesh, prop: IslandProp): void => {
+    const mesh = meshFor(prop);
+    let slot = 0;
+    if (prop.kind !== 'grass') {
+      slot = slots.alloc(true);
+      slots.setParams(slot, 1, 0, 0, 0);
+    }
+    pool.pool.put(`${key}-p${prop.id}`, prop.id, mesh, slot);
+    drawn.set(prop.id, { chunk: key, slot });
+    if (fades(prop)) occluders.push({ id: prop.id, slot, x: prop.x, z: prop.z });
+  };
+  const dropProp = (id: number): void => {
+    const at = drawn.get(id);
+    if (!at) return;
+    pools.get(at.chunk)?.pool.remove(`${at.chunk}-p${id}`);
+    if (at.slot > 0) slots.release(at.slot);
+    drawn.delete(id);
+    fadeOf.delete(id);
+    const k = occluders.findIndex((o) => o.id === id);
+    if (k >= 0) occluders.splice(k, 1);
+  };
 
   const buildChunk = (cx: number, cz: number): void => {
     if (cx < 0 || cz < 0 || cx >= chunksX || cz >= chunksZ) return;
@@ -431,28 +534,11 @@ export function createIslandView(canvas: HTMLCanvasElement, opts: IslandOptions 
     const list = propsByChunk.get(key) ?? [];
     const tufts = list.filter((prop) => prop.kind === 'grass');
     const treeCells = new Set(list.filter((prop) => prop.kind === 'tree').map((prop) => Math.floor(prop.x) + Math.floor(prop.z) * dims.sizeX));
-    const ground = chunkMesh(seed, heights, dims, cx, cz, treeCells, tufts);
+    const ground = chunkMesh(seed, heights, dims, cx, cz, treeCells, tufts, false);
     const pool = new PoolMesh(surfaceMaterial, dummy, true);
+    pools.set(key, pool);
     if (ground.mesh.position.length > 0) pool.pool.put(`${key}-ground`, 1, ground.mesh, 0);
-    for (const prop of list) {
-      if (prop.kind === 'grass') continue;
-      const gy = renderHeightAt(heights, dims, prop.x, prop.z);
-      const species = prop.species ?? (hash(seed, prop.id, 'tree-species') % 2 === 0 ? 'broadleaf' : 'pine');
-      const treeScale = 0.88 + (prop.id % 5) * 0.045;
-      const mesh = prop.kind === 'tree'
-        ? species === 'broadleaf'
-          ? broadleafMesh(prop.x, prop.z, gy, treeScale)
-          : pineMesh(prop.x, prop.z, gy, treeScale)
-        : prop.kind === 'berry'
-          ? berryBushMesh(prop.x, prop.z, gy, 0.88 + (prop.id % 4) * 0.08)
-          : prop.kind === 'campfire'
-            ? hearthMesh(prop.x, prop.z, gy)
-            : rockMesh(prop.x, prop.z, gy);
-      const slot = slots.alloc(true);
-      slots.setParams(slot, 1, 0, 0, 0);
-      pool.pool.put(`${key}-p${prop.id}`, prop.id, mesh, slot);
-      if (prop.kind === 'tree' || prop.kind === 'rock' || prop.kind === 'berry') occluders.push({ id: prop.id, slot, x: prop.x, z: prop.z });
-    }
+    for (const prop of list) putProp(key, pool, prop);
     world.add(pool.mesh);
     pool.sync();
     const bounds = meshBounds(ground.mesh);
@@ -492,6 +578,27 @@ export function createIslandView(canvas: HTMLCanvasElement, opts: IslandOptions 
     const slot = slots.alloc(true);
     heroSlots.set(part.name, slot);
     heroPool.pool.put(part.name, 1, part.mesh, slot);
+  }
+  // Tools 小灯 can hold, each on its own slot that rides the right arm; the unused ones are hidden.
+  const toolSlots = new Map<HeldTool, number>();
+  for (const tool of ['axe', 'pickaxe', 'torch'] as const) {
+    const slot = slots.alloc(true);
+    toolSlots.set(tool, slot);
+    slots.setVisible(slot, false);
+    heroPool.pool.put(`held-${tool}`, 1, heldToolMesh(tool), slot);
+  }
+  let held: HeldTool | null = null;
+  // Placement previews, built once at the origin and moved by their slot.
+  const ghostSlots = new Map<IslandGhost['kind'], number>();
+  for (const kind of ['campfire', 'firepit', 'bench', 'sapling'] as const) {
+    const slot = slots.alloc(true);
+    ghostSlots.set(kind, slot);
+    slots.setVisible(slot, false);
+    const mesh = kind === 'campfire' ? hearthMesh(0, 0, 0, true)
+      : kind === 'firepit' ? firepitMesh(0, 0, 0, true)
+        : kind === 'bench' ? benchMesh(0, 0, 0, 0.3)
+          : saplingMesh(0, 0, 0, true, 1);
+    heroPool.pool.put(`ghost-${kind}`, 1, mesh, slot);
   }
   world.add(heroPool.mesh);
   world.add(heroRim);
@@ -586,16 +693,21 @@ export function createIslandView(canvas: HTMLCanvasElement, opts: IslandOptions 
       const matrix = matrices[name as keyof typeof matrices];
       if (matrix) slots.setMatrix(slot, matrix);
     }
+    for (const [tool, slot] of toolSlots) {
+      const on = tool === held;
+      slots.setVisible(slot, on);
+      if (on) slots.setMatrix(slot, matrices.armR as Mat4);
+    }
   };
 
   const fadeOccluders = (eye: EyeFrame, dt: number): void => {
     const k = 1 - Math.exp(-dt / 0.15);
     for (const item of occluders) {
       const target = blockIds.has(item.id) ? 1 : 0;
-      const prev = fades.get(item.id) ?? 0;
+      const prev = fadeOf.get(item.id) ?? 0;
       const next = prev + (target - prev) * (dt > 0 ? k : 1);
       if (Math.abs(next - prev) < 0.002 && next === target) continue;
-      fades.set(item.id, next);
+      fadeOf.set(item.id, next);
       slots.setParams(item.slot, 1, 0, next, 0);
     }
   };
@@ -664,6 +776,73 @@ export function createIslandView(canvas: HTMLCanvasElement, opts: IslandOptions 
     setOccluders(ids) {
       blockIds = new Set(ids);
     },
+    setHeld(tool) {
+      held = tool;
+    },
+    groundPoint(x, y) {
+      if (!eyeNow || width < 1) return null;
+      const hit = eyeRay(eyeNow, x, y, width, height);
+      const [ox, oy, oz] = hit.origin;
+      const [dx, dy, dz] = hit.dir;
+      // March until the ray dips under the ground, then halve back to the surface.
+      let t = 0;
+      const step = 0.15;
+      const under = (tt: number): boolean => {
+        const px = ox + dx * tt, pz = oz + dz * tt;
+        if (px < 0 || pz < 0 || px >= dims.sizeX || pz >= dims.sizeZ) return false;
+        return oy + dy * tt <= renderHeightAt(heights, dims, px, pz);
+      };
+      for (; t < FOG_REACH; t += step) if (under(t)) break;
+      if (t >= FOG_REACH) return null;
+      let lo = Math.max(0, t - step), hi = t;
+      for (let i = 0; i < 12; i++) {
+        const mid = (lo + hi) / 2;
+        if (under(mid)) hi = mid;
+        else lo = mid;
+      }
+      return { x: ox + dx * hi, z: oz + dz * hi };
+    },
+    setProp(prop) {
+      const key = chunkKeyOf(prop.x, prop.z);
+      const list = propsByChunk.get(key) ?? [];
+      const at = list.findIndex((p) => p.id === prop.id);
+      if (at >= 0) list[at] = prop;
+      else list.push(prop);
+      propsByChunk.set(key, list);
+      const pool = pools.get(key);
+      if (!pool) return; //                 not built yet: it will be drawn from the list
+      dropProp(prop.id);
+      putProp(key, pool, prop);
+      pool.sync();
+      grounded = false;
+    },
+    removeProp(id) {
+      for (const [key, list] of propsByChunk) {
+        const at = list.findIndex((p) => p.id === id);
+        if (at < 0) continue;
+        list.splice(at, 1);
+        const pool = pools.get(key);
+        dropProp(id);
+        pool?.sync();
+        grounded = false;
+        return;
+      }
+    },
+    setFire(fire) {
+      fireNow = fire;
+      placeFire();
+    },
+    setGhost(ghost) {
+      for (const [kind, slot] of ghostSlots) {
+        const on = ghost?.kind === kind;
+        slots.setVisible(slot, on);
+        if (!on || !ghost) continue;
+        const gy = renderHeightAt(heights, dims, ghost.x, ghost.z);
+        slots.setMatrix(slot, compose(translation(ghost.x, gy, ghost.z), scaling(1)));
+        // A hollow ink shell; where it cannot go, hollowed almost to nothing.
+        slots.setParams(slot, 1, 0, ghost.ok ? 0.7 : 0.97, 0);
+      }
+    },
     ray(x, y) {
       if (!eyeNow || width < 1) return null;
       const hit = eyeRay(eyeNow, x, y, width, height);
@@ -702,7 +881,8 @@ export function createIslandView(canvas: HTMLCanvasElement, opts: IslandOptions 
       eyeNow = eye;
       const timeSignal = timeAt(phase01, seconds);
       const grade = seasonGrade(gradeAt(timeSignal), seasonFrame(SUMMER, CLEAR));
-      fireEffects.update(seconds, grade.glow, persp);
+      const strength = fireNow ? Math.max(0, Math.min(1, fireNow.strength)) : 0;
+      fireEffects.update(seconds, grade.glow, persp, fireNow && fireNow.flame !== false ? 0.45 + 0.55 * strength : 0);
       const paper = paperOf(seasonFrame(SUMMER, CLEAR));
       const su = surfaceUniforms;
       su.uTime.value = seconds;
@@ -720,7 +900,8 @@ export function createIslandView(canvas: HTMLCanvasElement, opts: IslandOptions 
       su.uHatchSpacing.value = LOOK.hatchSpacing;
       su.uGlow.value = grade.glow;
       // Squared: at dusk (glow about half) the hearth is a warm accent, at night the focal light.
-      su.uFirePower.value = 0.15 + grade.glow * grade.glow * 2.85;
+      su.uFirePower.value = fireNow ? (0.15 + grade.glow * grade.glow * 2.85) * (0.35 + 0.65 * strength) * (fireNow.flame === false ? 0.6 : 1) : 0;
+      su.uFireReach.value = fireNow ? (fireNow.flame === false ? 2.6 : 2.4 + 1.8 * strength) : 4.2;
       su.uSlope.value = grade.slope;
       su.uCast.value = grade.cast;
       const warm = Math.min(1, Math.max(0, (grade.tint[0] - grade.tint[2]) * 4));
@@ -883,11 +1064,14 @@ export function createIslandView(canvas: HTMLCanvasElement, opts: IslandOptions 
 }
 
 interface FireEffects {
-  update(seconds: number, glow: number, camera: THREE.Camera): void;
+  /** `size` 0 hides the flame, halo and motes; 1 is a full fire. */
+  update(seconds: number, glow: number, camera: THREE.Camera, size?: number): void;
+  moveTo(fire: THREE.Vector3): void;
   dispose(): void;
 }
 
-function createFireEffects(scene: THREE.Scene, fire: THREE.Vector3, seed: number): FireEffects {
+function createFireEffects(scene: THREE.Scene, start: THREE.Vector3, seed: number): FireEffects {
+  const fire = start.clone();
   const haloGeometry = new THREE.PlaneGeometry(1, 1);
   const haloMaterial = new THREE.RawShaderMaterial({
     glslVersion: THREE.GLSL3,
@@ -938,7 +1122,7 @@ function createFireEffects(scene: THREE.Scene, fire: THREE.Vector3, seed: number
     const a = fract(hash(seed, i, 1)) * Math.PI * 2;
     const r = 1.1 + fract(hash(seed, i, 2)) * 4.4;
     const y = 0.45 + fract(hash(seed, i, 3)) * 2.0;
-    moteBase.push([fire.x + Math.cos(a) * r, fire.y + y, fire.z + Math.sin(a) * r]);
+    moteBase.push([Math.cos(a) * r, y, Math.sin(a) * r]);
     sizes[i] = 0.075 + fract(hash(seed, i, 4)) * 0.06;
     kinds[i] = 0;
     phases[i] = fract(hash(seed, i, 5));
@@ -975,9 +1159,20 @@ function createFireEffects(scene: THREE.Scene, fire: THREE.Vector3, seed: number
   scene.add(particles);
 
   return {
-    update(seconds, glow, camera) {
-      haloMaterial.uniforms.uGlow!.value = glow;
-      halo.scale.set(2.5 + 0.12 * Math.sin(seconds * 5.4), 1.9 + 0.1 * Math.sin(seconds * 4.2), 1);
+    moveTo(next) {
+      fire.copy(next);
+      halo.position.set(fire.x, fire.y + 0.36, fire.z);
+      flame.position.set(fire.x, fire.y + 0.65, fire.z);
+      geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(fire.x, fire.y + 1.1, fire.z), 8);
+    },
+    update(seconds, glow, camera, size = 1) {
+      const on = size > 0.01;
+      halo.visible = flame.visible = particles.visible = on;
+      if (!on) return;
+      haloMaterial.uniforms.uGlow!.value = glow * size;
+      halo.scale.set((2.5 + 0.12 * Math.sin(seconds * 5.4)) * size, (1.9 + 0.1 * Math.sin(seconds * 4.2)) * size, 1);
+      flame.scale.set(1.1 * size, 1.3 * size, 1);
+      flame.position.y = fire.y + 0.65 * (0.5 + 0.5 * size);
       halo.quaternion.setFromRotationMatrix(camera.matrix);
       flameMaterial.uniforms.uTime!.value = seconds;
       flameMaterial.uniforms.uGlow!.value = glow;
@@ -988,7 +1183,7 @@ function createFireEffects(scene: THREE.Scene, fire: THREE.Vector3, seed: number
       for (let i = 0; i < moteCount; i++) {
         const base = moteBase[i]!;
         const phase = seconds * (0.7 + (i % 3) * 0.12) + i * 1.7;
-        position.setXYZ(i, base[0] + Math.sin(phase) * 0.12, base[1] + Math.sin(phase * 0.75) * 0.12, base[2] + Math.cos(phase * 0.8) * 0.12);
+        position.setXYZ(i, fire.x + base[0] + Math.sin(phase) * 0.12, fire.y + base[1] + Math.sin(phase * 0.75) * 0.12, fire.z + base[2] + Math.cos(phase * 0.8) * 0.12);
       }
       for (let i = 0; i < smokeCount; i++) {
         const phase = (seconds * 0.3 + i / smokeCount) % 1;

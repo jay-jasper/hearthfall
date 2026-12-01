@@ -364,7 +364,7 @@ export function rockMesh(x: number, z: number, groundY: number): MeshData {
 }
 
 /** Low berry shrub with a soft leaf mound and hand-placed red fruit. */
-export function berryBushMesh(x: number, z: number, groundY: number, scale = 1): MeshData {
+export function berryBushMesh(x: number, z: number, groundY: number, scale = 1, fruit = true): MeshData {
   const b = new MeshBuilder({ ink: `berry-${x}-${z}` });
   const y = groundY;
   blob(b, x, y + 0.33 * scale, z, 0.48 * scale, 0.32 * scale, 0.43 * scale, {
@@ -390,6 +390,16 @@ export function berryBushMesh(x: number, z: number, groundY: number, scale = 1):
     [-0.35, 0.19, -0.03], [-0.2, 0.56, -0.1], [0.06, 0.55, -0.34], [0.27, 0.4, -0.28],
     [0.38, 0.23, -0.02], [0.02, 0.25, 0.42], [-0.12, 0.35, -0.4],
   ] as const;
+  // Picked: only a few green, unripe berries are left on it.
+  if (!fruit) {
+    berries.filter((_, i) => i % 4 === 1).forEach((p) => blob(b, x + p[0] * scale, y + p[1] * scale, z + p[2] * scale, 0.05 * scale, 0.05 * scale, 0.048 * scale, {
+      color: '#a9bf72',
+      pattern: PATTERN.leaves,
+      ink: 'berries',
+      segments: 8,
+    }));
+    return b.build();
+  }
   berries.forEach((p, i) => blob(b, x + p[0] * scale, y + p[1] * scale, z + p[2] * scale, 0.075 * scale, 0.073 * scale, 0.07 * scale, {
     color: i % 3 === 0 ? '#c84d42' : '#dc6150',
     pattern: PATTERN.glow,
@@ -399,8 +409,8 @@ export function berryBushMesh(x: number, z: number, groundY: number, scale = 1):
   return b.build();
 }
 
-/** A stone-ringed campfire for the starting campsite. */
-export function hearthMesh(x: number, z: number, groundY: number): MeshData {
+/** A stone-ringed campfire. `burnt`: gone out, the logs charred black over grey ash. */
+export function hearthMesh(x: number, z: number, groundY: number, burnt = false): MeshData {
   const b = new MeshBuilder({ ink: 'hearth' });
   blob(b, x, groundY + 0.012, z, 0.62, 0.018, 0.52, {
     color: '#9a7653',
@@ -427,12 +437,219 @@ export function hearthMesh(x: number, z: number, groundY: number): MeshData {
 
   // Two charred logs crossing the ember bed.
   for (let i = 0; i < 2; i++) {
-    b.setColor(i ? '#51392c' : '#674631').setPattern(PATTERN.bark).setInk('logs').setSway(0);
+    b.setColor(burnt ? (i ? '#2f2a27' : '#3b3430') : i ? '#51392c' : '#674631').setPattern(PATTERN.bark).setInk('logs').setSway(0);
     b.at(translation(x, groundY + 0.15, z), () => {
       if (i === 0) b.rotateZ(Math.PI / 2);
       else b.rotateX(Math.PI / 2);
       b.scale(1, 1, 1);
       b.lathe([[0.07, -0.38], [0.08, -0.24], [0.075, 0.2], [0.06, 0.38]], { segments: 9, smooth: true, capBottom: true, capTop: true });
+    });
+  }
+  return b.build();
+}
+
+/** What is left of a felled tree: a short trunk, its pale cut face ringed, roots in the ground. */
+export function stumpMesh(x: number, z: number, groundY: number, seed: number): MeshData {
+  const b = new MeshBuilder({ ink: `stump-${x}-${z}` });
+  const s = 0.9 + unit(seed, 1) * 0.2;
+  b.setColor(PALETTE.trunk).setPattern(PATTERN.bark).setInk('stump').setSway(0);
+  b.at(translation(x, groundY, z), () => {
+    b.scale(s, s, s);
+    b.rotateY(unit(seed, 2) * Math.PI * 2);
+    b.lathe([[0.15, 0], [0.24, 0.06], [0.19, 0.14], [0.17, 0.27], [0.165, 0.3]], { segments: 12, smooth: true });
+  });
+  // The cut: a pale disc with a darker heart, a little tilted, as an axe leaves it.
+  b.setColor('#d9b98a').setPattern(PATTERN.planks).setInk('stump-cut');
+  b.at(translation(x, groundY + 0.3 * s, z), () => {
+    b.rotateX(0.08);
+    b.scale(0.165 * s, 0.012, 0.165 * s);
+    b.lathe([[1, -1], [0.98, 0], [0.6, 0.9], [0, 1]], { segments: 12, smooth: true });
+  });
+  blob(b, x, groundY + 0.315 * s, z, 0.06 * s, 0.006, 0.06 * s, { color: '#b48a5c', pattern: PATTERN.planks, ink: 'stump-cut', segments: 10 });
+  for (let i = 0; i < 3; i++) {
+    const a = (i * Math.PI * 2) / 3 + unit(seed, 3) * 2;
+    blob(b, x + Math.cos(a) * 0.19 * s, groundY + 0.04, z + Math.sin(a) * 0.19 * s, 0.11 * s, 0.06 * s, 0.09 * s, {
+      color: i === 1 ? '#8c6043' : PALETTE.trunk,
+      pattern: PATTERN.bark,
+      ink: 'stump',
+      segments: 9,
+    });
+  }
+  return b.build();
+}
+
+/** A planted pinecone's first year: a thin stem and a few soft leaves (or needles for a pine). */
+export function saplingMesh(x: number, z: number, groundY: number, pine: boolean, seed: number): MeshData {
+  const b = new MeshBuilder({ ink: `sapling-${x}-${z}` });
+  b.setColor('#8a6a48').setPattern(PATTERN.bark).setInk('sapling').setSway(0.3);
+  b.at(translation(x, groundY, z), () => {
+    b.lathe([[0.025, 0], [0.02, 0.2], [0.012, 0.42], [0, 0.46]], { segments: 6, smooth: true });
+  });
+  blob(b, x, groundY + 0.02, z, 0.12, 0.03, 0.12, { color: '#8a6e4c', pattern: PATTERN.dirt, ink: 'sapling-dirt', segments: 10 });
+  if (pine) {
+    for (let k = 0; k < 3; k++) {
+      const y = groundY + 0.2 + k * 0.1;
+      b.setColor(k % 2 ? '#5f8d5a' : '#6f9d63').setPattern(PATTERN.leaves).setInk('sapling-leaves').setSway(0.5);
+      b.at(translation(x, y, z), () => {
+        b.lathe([[0.13 - k * 0.03, 0], [0.07 - k * 0.015, 0.08], [0, 0.15]], { segments: 9, smooth: true, capBottom: true });
+      });
+    }
+  } else {
+    for (let k = 0; k < 4; k++) {
+      const a = (k / 4) * Math.PI * 2 + unit(seed, 4) * 2;
+      const y = groundY + 0.26 + (k % 2) * 0.1;
+      blob(b, x + Math.cos(a) * 0.08, y, z + Math.sin(a) * 0.08, 0.08, 0.05, 0.065, {
+        color: k % 2 ? '#8fbf6c' : '#a5c97a',
+        pattern: PATTERN.leaves,
+        ink: 'sapling-leaves',
+        sway: 0.6,
+        segments: 9,
+      });
+    }
+    blob(b, x, groundY + 0.45, z, 0.07, 0.06, 0.07, { color: '#9cc874', pattern: PATTERN.leaves, ink: 'sapling-leaves', sway: 0.7, segments: 9 });
+  }
+  return b.build();
+}
+
+/** A wider pit of two courses of stones. */
+export function firepitMesh(x: number, z: number, groundY: number, burnt = false): MeshData {
+  const b = new MeshBuilder({ ink: 'firepit' });
+  b.add(hearthMesh(x, z, groundY, burnt));
+  const ring = 14;
+  for (let i = 0; i < ring; i++) {
+    const a = (i / ring) * Math.PI * 2 + 0.2;
+    const r = 0.53 + (i % 2) * 0.02;
+    const size = 0.12 + unit(i, 31) * 0.03;
+    boulder(b, x + Math.cos(a) * r, groundY + 0.05, z + Math.sin(a) * r, size * 1.1, size * 0.8, size, hash(i, 'pit'), {
+      stone: i % 2 ? '#a19c90' : '#8f8a80',
+      moss: 0,
+      cracks: 0,
+      ink: 'pit-stones',
+      rings: 8,
+      segments: 12,
+    });
+  }
+  return b.build();
+}
+
+/**
+ * The 手作台: a thick plank top on four splayed legs, a stone anvil block at one end, a mallet
+ * and a coil of rope lying on it, and a low shelf with a few offcuts.
+ */
+export function benchMesh(x: number, z: number, groundY: number, yaw = 0): MeshData {
+  const b = new MeshBuilder({ ink: 'bench' });
+  const wood = '#b0814f';
+  const woodDark = '#8d6340';
+  b.at(translation(x, groundY, z), () => {
+    b.rotateY(yaw);
+    b.setSway(0);
+    // Legs, a little splayed.
+    for (const [lx, lz] of [[-0.36, -0.2], [0.36, -0.2], [-0.36, 0.2], [0.36, 0.2]] as const) {
+      b.setColor(woodDark).setPattern(PATTERN.bark).setInk('bench-legs');
+      b.at(translation(lx, 0, lz), () => {
+        b.rotateZ(-Math.sign(lx) * 0.06);
+        b.rotateX(Math.sign(lz) * 0.06);
+        b.lathe([[0.05, 0], [0.045, 0.25], [0.042, 0.52]], { segments: 8, smooth: true, capTop: true });
+      });
+    }
+    // Stretchers and a low shelf.
+    b.setColor(woodDark).setPattern(PATTERN.planks).setInk('bench-shelf');
+    b.boxAt([0, 0.16, 0], [0.74, 0.035, 0.36]);
+    b.setColor('#c79a62').setPattern(PATTERN.bark).setInk('bench-offcut');
+    b.at(translation(-0.15, 0.2, 0.02), () => {
+      b.rotateZ(Math.PI / 2);
+      b.lathe([[0.04, -0.13], [0.042, 0.13]], { segments: 8, smooth: true, capBottom: true, capTop: true });
+    });
+    b.at(translation(0.05, 0.2, -0.06), () => {
+      b.rotateZ(Math.PI / 2);
+      b.rotateX(0.4);
+      b.lathe([[0.035, -0.1], [0.036, 0.1]], { segments: 8, smooth: true, capBottom: true, capTop: true });
+    });
+    // The top: two thick planks with a gap line between.
+    b.setColor(wood).setPattern(PATTERN.planks).setInk('bench-top');
+    b.boxAt([0, 0.52, -0.115], [0.92, 0.075, 0.22], { bevelTop: true });
+    b.setColor('#bb8b57').setPattern(PATTERN.planks).setInk('bench-top');
+    b.boxAt([0, 0.52, 0.115], [0.92, 0.075, 0.22], { bevelTop: true });
+    // Stone anvil block at the right end.
+    boulder(b, 0.3, 0.66, 0, 0.11, 0.075, 0.1, hash(7, 'anvil'), { stone: '#9d988c', moss: 0, cracks: 0, ink: 'bench-stone', rings: 8, segments: 12 });
+    // A mallet: a fat round head on a short handle.
+    b.setColor('#8a6442').setPattern(PATTERN.bark).setInk('bench-mallet');
+    b.at(translation(-0.12, 0.62, 0.1), () => {
+      b.rotateY(0.5);
+      b.rotateZ(Math.PI / 2);
+      b.lathe([[0.016, -0.16], [0.016, 0.08]], { segments: 6, smooth: true, capBottom: true, capTop: true });
+    });
+    b.setColor('#a27448').setPattern(PATTERN.bark).setInk('bench-mallet');
+    b.at(translation(-0.12 + Math.cos(0.5) * 0.1, 0.63, 0.1 - Math.sin(0.5) * 0.1), () => {
+      b.rotateY(0.5);
+      b.lathe([[0.045, -0.06], [0.05, 0], [0.045, 0.06]], { segments: 10, smooth: true, capBottom: true, capTop: true });
+    });
+    // A coil of rope.
+    for (let k = 0; k < 3; k++) {
+      blob(b, -0.32, 0.575 + k * 0.022, -0.1, 0.085 - k * 0.012, 0.016, 0.085 - k * 0.012, { color: k % 2 ? '#c9b07a' : '#d8bf88', pattern: PATTERN.cloth, ink: 'bench-rope', segments: 12 });
+    }
+  });
+  return b.build();
+}
+
+export type HeldTool = 'axe' | 'pickaxe' | 'torch';
+
+/**
+ * A tool in 小灯's right hand, in the arm's own frame (the hand is at about (0.022, -0.252, 0.008)).
+ * The handle runs forward out of the fist, so raising the arm lifts the head overhead.
+ */
+export function heldToolMesh(tool: HeldTool): MeshData {
+  const b = new MeshBuilder({ ink: `held-${tool}` });
+  const hx = 0.024, hy = -0.255, hz = 0.008;
+  const handle = (len: number, tilt: number, color: string): void => {
+    b.setColor(color).setPattern(PATTERN.bark).setInk(`held-${tool}-handle`).setSway(0);
+    b.at(translation(hx, hy, hz), () => {
+      b.rotateX(Math.PI / 2 - tilt);
+      b.lathe([[0.017, -0.07], [0.016, len * 0.5], [0.014, len]], { segments: 7, smooth: true, capBottom: true, capTop: true });
+    });
+  };
+  // Where a point `d` along the handle lands, with the handle tilted up by `tilt` from forward.
+  const along = (d: number, tilt: number): [number, number, number] => [hx, hy + Math.sin(tilt) * d, hz + Math.cos(tilt) * d];
+  if (tool === 'axe') {
+    const tilt = 0.35;
+    handle(0.36, tilt, '#9a7048');
+    const [x, y, z] = along(0.31, tilt);
+    b.setColor('#a8b0b4').setPattern(PATTERN.metal).setInk('held-axe-head');
+    b.at(translation(x, y, z), () => {
+      b.rotateX(-tilt);
+      // A wedge: thick at the eye, thin and wider at the edge, pointing down-forward.
+      b.polygon([[-0.012, 0.03, -0.03], [-0.012, 0.03, 0.03], [-0.004, -0.09, 0.05], [-0.004, -0.09, -0.05]]);
+      b.polygon([[0.012, 0.03, 0.03], [0.012, 0.03, -0.03], [0.004, -0.09, -0.05], [0.004, -0.09, 0.05]]);
+      b.quad([-0.012, 0.03, -0.03], [0.012, 0.03, -0.03], [0.012, 0.03, 0.03], [-0.012, 0.03, 0.03]);
+      b.quad([-0.004, -0.09, 0.05], [0.004, -0.09, 0.05], [0.004, -0.09, -0.05], [-0.004, -0.09, -0.05]);
+      b.quad([-0.012, 0.03, 0.03], [0.012, 0.03, 0.03], [0.004, -0.09, 0.05], [-0.004, -0.09, 0.05]);
+      b.quad([0.012, 0.03, -0.03], [-0.012, 0.03, -0.03], [-0.004, -0.09, -0.05], [0.004, -0.09, -0.05]);
+    });
+    // A twine binding where head meets handle.
+    blob(b, x, y + 0.01, z, 0.024, 0.03, 0.024, { color: '#cdb37c', pattern: PATTERN.cloth, ink: 'held-axe-bind', segments: 8 });
+  } else if (tool === 'pickaxe') {
+    const tilt = 0.3;
+    handle(0.4, tilt, '#8f6743');
+    const [x, y, z] = along(0.37, tilt);
+    b.setColor('#9ea4a6').setPattern(PATTERN.metal).setInk('held-pick-head');
+    b.at(translation(x, y, z), () => {
+      b.rotateX(-tilt);
+      // A curved bar across the handle end, pointed both ways.
+      b.at(translation(0, -0.02, 0), () => {
+        b.rotateX(Math.PI / 2);
+        b.lathe([[0, -0.15], [0.016, -0.1], [0.024, 0], [0.016, 0.1], [0, 0.15]], { segments: 7, smooth: true });
+      });
+    });
+    blob(b, x, y + 0.005, z, 0.026, 0.03, 0.026, { color: '#cdb37c', pattern: PATTERN.cloth, ink: 'held-pick-bind', segments: 8 });
+  } else {
+    const tilt = 0.95;
+    handle(0.3, tilt, '#8b6440');
+    const [x, y, z] = along(0.3, tilt);
+    blob(b, x, y, z, 0.035, 0.045, 0.035, { color: '#c9ad73', pattern: PATTERN.cloth, ink: 'held-torch-wrap', segments: 9 });
+    // The flame: a self-lit teardrop.
+    b.setColor('#ffb040').setPattern(PATTERN.fire).setInk('held-torch-flame').setSway(0);
+    b.at(translation(x, y + 0.03, z), () => {
+      b.lathe([[0, 0], [0.045, 0.03], [0.05, 0.07], [0.03, 0.12], [0, 0.17]], { segments: 9, smooth: true });
     });
   }
   return b.build();

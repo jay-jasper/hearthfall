@@ -314,6 +314,29 @@ function tuft(e: Emit, x: number, y: number, z: number, seed: number, flowers = 
   return top;
 }
 
+/**
+ * One harvestable tuft, the same clump chunkMesh would bake there. `picked`: cut down to a ring of
+ * short straw stubble with a couple of green shoots coming back.
+ */
+export function tuftMesh(seed: number, heights: Uint8Array, dims: WorldDims, x: number, z: number, picked = false): MeshData {
+  const e = emit();
+  const gy = renderHeightAt(heights, dims, x, z);
+  const s = hash(seed, Math.round(x * 100), Math.round(z * 100));
+  if (!picked) {
+    tuft(e, x, gy, z, s);
+    return toMesh(e);
+  }
+  const fan = (hash(s, 91) / 0x1_0000_0000) * Math.PI * 2;
+  for (let i = 0; i < 11; i++) {
+    const a = fan + (i / 11) * Math.PI * 2;
+    const shoot = i % 4 === 0;
+    const h = shoot ? 0.16 + (hash(s, i, 3) % 6) / 100 : 0.06 + (hash(s, i, 2) % 4) / 100;
+    blade(e, x + Math.sin(a) * 0.06, gy, z + Math.cos(a) * 0.06, h, shoot ? 0.02 : 0.024, a,
+      shoot ? GRASS_SHADES[1]! : STRAW, shoot ? GRASS_TIPS[0]! : STRAW_TIP, { steps: 2, reach: 0.3, droop: shoot ? 0.4 : 0.05, twist: 0.2 });
+  }
+  return toMesh(e);
+}
+
 function toMesh(e: Emit): MeshData {
   return {
     position: Float32Array.from(e.pos),
@@ -443,6 +466,8 @@ export function chunkMesh(
   trees: ReadonlySet<number>,
   /** When set, these tufts are baked instead of the placeholder scatter. */
   tufts?: readonly { x: number; z: number }[],
+  /** False: the tufts only keep the scatter off their cells; the caller draws them (see tuftMesh). */
+  bakeTufts = true,
 ): BuiltChunk {
   const rect = chunkAt(dims, cx, cz);
   const e = emit();
@@ -639,7 +664,7 @@ export function chunkMesh(
       }
     }
   }
-  if (tufts) {
+  if (tufts && bakeTufts) {
     for (const t of tufts) {
       if (t.x < rect.x0 || t.z < rect.z0 || t.x >= rect.x1 + 1 || t.z >= rect.z1 + 1) continue;
       const gy = renderHeightAt(heights, dims, t.x, t.z);

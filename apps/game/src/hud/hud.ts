@@ -1,0 +1,179 @@
+// The DOM HUD: the bag and hotbar along the bottom, the crafting panel, toasts and the hover hint.
+// It only reads the game and sends commands back through `send`; it never changes the game itself.
+
+import {
+  BAG_SLOTS,
+  ITEMS,
+  RECIPES,
+  bagSize,
+  countOf,
+  craftBlock,
+  type Command,
+  type Game,
+  type ItemId,
+  type Stack,
+} from '@hearthfall/sim';
+import { ICON_FILTERS, iconSvg } from './icons';
+import { NOTE } from './text';
+
+export interface Hud {
+  /** Redraw what changed; cheap when nothing did. */
+  update(game: Game, placing: number | null): void;
+  toast(text: string, kind?: 'gain' | 'note'): void;
+  hint(text: string | null, x?: number, y?: number): void;
+  toggleCraft(open?: boolean): boolean;
+  readonly craftOpen: boolean;
+}
+
+const pct = (s: Stack): number | null => {
+  const max = ITEMS[s.item].durability;
+  if (max === undefined || s.durability === undefined) return null;
+  return Math.max(0, Math.min(1, s.durability / max));
+};
+
+function slotHtml(s: Stack | null, label: string, extra = ''): string {
+  if (!s) return `<div class="slot empty ${extra}"><span class="key">${label}</span></div>`;
+  const def = ITEMS[s.item];
+  const wear = pct(s);
+  return `<div class="slot ${extra}" title="${def.name}：${def.blurb}"><span class="key">${label}</span>${iconSvg(s.item)}${
+    s.count > 1 ? `<span class="count">${s.count}</span>` : ''
+  }${wear !== null ? `<span class="wear"><i style="width:${Math.round(wear * 100)}%"></i></span>` : ''}</div>`;
+}
+
+export function createHud(root: HTMLElement, send: (c: Command) => void, onUse: (slot: number) => void): Hud {
+  root.insertAdjacentHTML('beforeend', ICON_FILTERS);
+  const bar = document.createElement('div');
+  bar.id = 'bar';
+  const craft = document.createElement('div');
+  craft.id = 'craft';
+  craft.hidden = true;
+  const toasts = document.createElement('div');
+  toasts.id = 'toasts';
+  const hintBox = document.createElement('div');
+  hintBox.id = 'hint';
+  hintBox.hidden = true;
+  const craftButton = document.createElement('button');
+  craftButton.id = 'craft-open';
+  craftButton.type = 'button';
+  craftButton.textContent = '合成（C）';
+  root.append(bar, craft, toasts, hintBox, craftButton);
+
+  let barSig = '';
+  let craftSig = '';
+  let open = false;
+  let drag: number | null = null;
+
+  craftButton.addEventListener('click', () => hud.toggleCraft());
+
+  bar.addEventListener('click', (event) => {
+    const el = (event.target as HTMLElement).closest<HTMLElement>('.slot');
+    if (!el) return;
+    const where = el.dataset.equip;
+    if (where === 'hand' || where === 'body') send({ type: 'unequip', where });
+    else if (el.dataset.slot) onUse(Number(el.dataset.slot));
+  });
+  bar.addEventListener('dragstart', (event) => {
+    const el = (event.target as HTMLElement).closest<HTMLElement>('.slot');
+    drag = el?.dataset.slot ? Number(el.dataset.slot) : null;
+  });
+  bar.addEventListener('dragover', (event) => event.preventDefault());
+  bar.addEventListener('drop', (event) => {
+    event.preventDefault();
+    const el = (event.target as HTMLElement).closest<HTMLElement>('.slot');
+    if (drag === null || !el) return;
+    if (el.dataset.slot) send({ type: 'moveSlot', from: drag, to: Number(el.dataset.slot) });
+    else if (el.dataset.equip) send({ type: 'equip', slot: drag });
+    drag = null;
+  });
+  craft.addEventListener('click', (event) => {
+    const el = (event.target as HTMLElement).closest<HTMLButtonElement>('button[data-recipe]');
+    if (el) send({ type: 'craft', recipe: el.dataset.recipe! });
+    if ((event.target as HTMLElement).closest('.close')) hud.toggleCraft(false);
+  });
+
+  const renderBar = (game: Game, placing: number | null): void => {
+    const inv = game.inv;
+    const size = bagSize(inv);
+    const cells: string[] = [];
+    for (let i = 0; i < size; i++) {
+      const label = i < 10 ? String((i + 1) % 10) : '';
+      const html = slotHtml(inv.slots[i] ?? null, label, `${i >= BAG_SLOTS ? 'basket' : ''} ${placing === i ? 'chosen' : ''}`);
+      cells.push(html.replace('<div class="slot', `<div draggable="${inv.slots[i] ? 'true' : 'false'}" data-slot="${i}" class="slot`));
+    }
+    const equip = (where: 'hand' | 'body', label: string): string =>
+      slotHtml(inv[where], label, 'equip').replace('<div class="slot', `<div data-equip="${where}" class="slot`);
+    bar.innerHTML = `<div class="bag">${cells.join('')}</div><div class="gear">${equip('hand', '手')}${equip('body', '身')}</div>`;
+  };
+
+  const need = (game: Game, item: ItemId, n: number): string => {
+    const have = countOf(game.inv, item);
+    return `<span class="need ${have >= n ? 'ok' : 'short'}">${iconSvg(item)}${ITEMS[item].name} ${Math.min(have, n)}/${n}</span>`;
+  };
+
+  const renderCraft = (game: Game): void => {
+    const rows = (station: 'hand' | 'bench'): string =>
+      RECIPES.filter((r) => r.station === station)
+        .map((r) => {
+          const block = craftBlock(game, r.id);
+          const why = block === 'later' ? `${r.later === 'M3' ? '烹饪' : '建造'}阶段开放` : block === 'needBench' ? '靠近手作台' : block === 'missing' ? '材料不够' : '';
+          return `<li class="${block ? 'off' : 'on'}">
+            <div class="out">${iconSvg(r.output)}<b>${ITEMS[r.output].name}${r.count > 1 ? ` ×${r.count}` : ''}</b><small>${ITEMS[r.output].blurb}</small></div>
+            <div class="ins">${r.inputs.map(([item, n]) => need(game, item, n)).join('')}</div>
+            <button type="button" data-recipe="${r.id}" ${block ? 'disabled' : ''}>${block ? why : '做'}</button>
+          </li>`;
+        })
+        .join('');
+    craft.innerHTML = `<header><b>合成</b><button type="button" class="close" aria-label="关闭">×</button></header>
+      <h3>随手做</h3><ul>${rows('hand')}</ul>
+      <h3>手作台${craftBlock(game, 'board') === 'needBench' ? '<small>（站到手作台旁边才能做）</small>' : ''}</h3><ul>${rows('bench')}</ul>`;
+  };
+
+  const hud: Hud = {
+    get craftOpen() {
+      return open;
+    },
+    update(game, placing) {
+      const inv = game.inv;
+      const sig = JSON.stringify([inv.slots.slice(0, bagSize(inv)), inv.hand, inv.body, placing]);
+      if (sig !== barSig) {
+        barSig = sig;
+        renderBar(game, placing);
+      }
+      if (open) {
+        const near = craftBlock(game, 'board') !== 'needBench';
+        const csig = `${sig}|${near}`;
+        if (csig !== craftSig) {
+          craftSig = csig;
+          renderCraft(game);
+        }
+      }
+    },
+    toast(text, kind = 'note') {
+      const el = document.createElement('div');
+      el.className = `toast ${kind}`;
+      el.textContent = text;
+      toasts.append(el);
+      while (toasts.children.length > 5) toasts.firstElementChild?.remove();
+      setTimeout(() => el.classList.add('fade'), 2200);
+      setTimeout(() => el.remove(), 3000);
+    },
+    hint(text, x = 0, y = 0) {
+      if (!text) {
+        hintBox.hidden = true;
+        return;
+      }
+      hintBox.hidden = false;
+      hintBox.textContent = text;
+      hintBox.style.transform = `translate(${Math.round(x + 16)}px, ${Math.round(y + 14)}px)`;
+    },
+    toggleCraft(next) {
+      open = next ?? !open;
+      craft.hidden = !open;
+      craftSig = '';
+      return open;
+    },
+  };
+  return hud;
+}
+
+export { NOTE };

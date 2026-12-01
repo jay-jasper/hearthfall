@@ -93,7 +93,7 @@ export const PLACE_RADIUS: Record<StructureKind | 'sapling', number> = { campfir
 const TREE_RADIUS = 0.38;
 const LOOSE: readonly ItemId[] = ['flint', 'stone', 'flint'];
 const FUEL_ORDER: readonly ItemId[] = ['log', 'board', 'twig', 'pinecone', 'grass'];
-const STUCK_LIMIT = 1.5;
+const STUCK_LIMIT = 3;
 
 export function createGame(seed: number, size?: number): Game {
   const world = createWorld(seed, size);
@@ -359,8 +359,13 @@ function work(game: Game, action: Action, events: GameEvent[]): void {
   const dz = tz - p.z;
   const len = Math.hypot(dx, dz) || 1;
   if (gap > REACH) {
-    const ux = dx / len;
-    const uz = dz / len;
+    // Straight at it; when that stops getting closer, swing out to one side and then the other to
+    // slip round whatever is in the way (a trunk, a rock). No path search: the island is open.
+    const side = action.stuck > 0.25 ? (Math.floor((action.stuck - 0.25) / 0.6) % 2 === 0 ? 1 : -1) * 1.15 : 0;
+    const ca = Math.cos(side);
+    const sa = Math.sin(side);
+    const ux = (dx / len) * ca - (dz / len) * sa;
+    const uz = (dx / len) * sa + (dz / len) * ca;
     moveBy(world, ux * WALK_SPEED * TICK, 0);
     moveBy(world, 0, uz * WALK_SPEED * TICK);
     p.yaw = Math.atan2(ux, uz);

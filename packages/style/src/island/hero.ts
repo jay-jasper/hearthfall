@@ -376,6 +376,8 @@ export function heroParts(): HeroPart[] {
   ];
 }
 
+export type HeroAct = 'chop' | 'mine' | 'pick' | 'gather' | 'fuel' | 'place';
+
 export interface HeroPose {
   x: number;
   y: number;
@@ -385,6 +387,27 @@ export interface HeroPose {
   /** Walk cycle radians. */
   phase: number;
   moving: boolean;
+  /** Working: which motion, and how far through one swing (0–1). */
+  act?: HeroAct | null;
+  actT?: number;
+}
+
+const ease = (t: number): number => t * t * (3 - 2 * t);
+
+/**
+ * Arm and body angles for a work motion at `t` through one swing. Chop and mine: wind the right arm
+ * up and back over the head, then bring it down hard (the last third); pick and gather: both hands
+ * reach down and forward and draw back; fuel and place: a forward toss.
+ */
+function workPose(act: HeroAct, t: number): { armR: number; armL: number; lean: number; head: number } {
+  if (act === 'chop' || act === 'mine') {
+    const up = t < 0.62 ? ease(t / 0.62) : 1 - ease((t - 0.62) / 0.38);
+    const armR = -0.55 - up * 2.1;
+    return { armR, armL: -0.35 - up * 0.5, lean: (1 - up) * 0.16 - 0.04, head: -0.06 + (1 - up) * 0.1 };
+  }
+  const reach = Math.sin(Math.PI * t);
+  if (act === 'pick' || act === 'gather') return { armR: -0.9 * reach - 0.2, armL: -0.8 * reach - 0.15, lean: 0.32 * reach, head: 0.18 * reach };
+  return { armR: -1.2 * reach, armL: -0.3 * reach, lean: 0.12 * reach, head: 0.06 * reach };
 }
 
 /** Slot matrix per joint. Feet of the bind pose sit on y. */
@@ -393,6 +416,20 @@ export function heroMatrices(pose: HeroPose): Record<HeroJoint, Mat4> {
   const bob = pose.moving ? Math.abs(Math.sin(pose.phase)) * 0.042 : Math.sin(pose.phase * 0.5) * 0.01;
   const place = (joint: readonly [number, number, number], rot: Mat4): Mat4 =>
     compose(translation(pose.x, pose.y + bob, pose.z), rotationY(pose.yaw), translation(joint[0], joint[1], joint[2]), rot);
+  if (pose.act && !pose.moving) {
+    const w = workPose(pose.act, Math.min(1, Math.max(0, pose.actT ?? 0)));
+    // Lean from the hips: the body tips forward round the hip joint, and the head and arms ride on it.
+    const hip = compose(translation(pose.x, pose.y + bob, pose.z), rotationY(pose.yaw), translation(0, 0.3, 0), rotationX(w.lean), translation(0, -0.3, 0));
+    const onBody = (joint: readonly [number, number, number], rot: Mat4): Mat4 => compose(hip, translation(joint[0], joint[1], joint[2]), rot);
+    return {
+      body: onBody([0, 0, 0], rotationX(0)),
+      head: onBody([0, 0.705, 0], rotationX(w.head)),
+      armL: onBody([-0.15, 0.665, 0], rotationX(w.armL)),
+      armR: onBody([0.15, 0.665, 0], rotationX(w.armR)),
+      legL: place([-0.078, 0.205, 0], rotationX(0)),
+      legR: place([0.078, 0.205, 0], rotationX(0)),
+    };
+  }
   return {
     body: place([0, 0, 0], rotationX(pose.moving ? Math.sin(pose.phase) * 0.018 : Math.sin(pose.phase * 0.5) * 0.012)),
     head: place([0, 0.705, 0], rotationX(pose.moving ? Math.sin(pose.phase * 0.5) * 0.025 : Math.sin(pose.phase * 0.5) * 0.04)),

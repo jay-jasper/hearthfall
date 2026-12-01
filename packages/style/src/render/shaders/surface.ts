@@ -203,6 +203,7 @@ uniform vec3 uZOrigin;    // the eye
 uniform vec3 uLight;
 uniform vec3 uFirePos;
 uniform float uFirePower;
+uniform float uFireReach;
 uniform float uSlab;      // the slab's corner radius: the map's edge is a rounded square
 uniform vec2 uMapHalf;    // half the map in columns (sizeX/2, sizeZ/2); was hard-coded 24
 uniform float uTime;
@@ -1028,7 +1029,7 @@ void main(){
     // A small warm point light gives the hearth a pool of light on ground, props, and 小灯.
     vec3 toFire = uFirePos - vW;
     float fireDistance = length(toFire);
-    float falloff = 1.0 - smoothstep(0.18, 4.2, fireDistance);
+    float falloff = 1.0 - smoothstep(0.18, uFireReach, fireDistance);
     float faceFire = 0.36 + 0.64 * max(dot(n, toFire / max(fireDistance, 0.001)), 0.0);
     float flicker = 0.9 + 0.075 * sin(uTime * 13.7) + 0.035 * sin(uTime * 23.1 + 0.8);
     float fire = pow(falloff, 1.35) * uFirePower * flicker * faceFire;
