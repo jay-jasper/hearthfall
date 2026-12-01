@@ -18,7 +18,7 @@ const SPHERE: readonly (readonly [number, number])[] = [
 
 const clamp01 = (n: number): number => Math.min(1, Math.max(0, n));
 
-function blob(
+export function blob(
   b: MeshBuilder,
   x: number,
   y: number,
@@ -592,7 +592,7 @@ export function benchMesh(x: number, z: number, groundY: number, yaw = 0): MeshD
   return b.build();
 }
 
-export type HeldTool = 'axe' | 'pickaxe' | 'torch';
+export type HeldTool = 'axe' | 'pickaxe' | 'torch' | 'spear';
 
 /**
  * A tool in 小灯's right hand, in the arm's own frame (the hand is at about (0.022, -0.252, 0.008)).
@@ -641,6 +641,21 @@ export function heldToolMesh(tool: HeldTool): MeshData {
       });
     });
     blob(b, x, y + 0.005, z, 0.026, 0.03, 0.026, { color: '#cdb37c', pattern: PATTERN.cloth, ink: 'held-pick-bind', segments: 8 });
+  } else if (tool === 'spear') {
+    // A long straight shaft held low, a knapped flint point bound on with twine.
+    const tilt = 0.12;
+    b.setColor('#a37b52').setPattern(PATTERN.bark).setInk('held-spear-shaft').setSway(0);
+    b.at(translation(hx, hy, hz), () => {
+      b.rotateX(Math.PI / 2 - tilt);
+      b.lathe([[0.014, -0.28], [0.014, 0.2], [0.012, 0.62]], { segments: 7, smooth: true, capBottom: true, capTop: true });
+    });
+    const [x, y, z] = along(0.62, tilt);
+    b.setColor('#7d8590').setPattern(PATTERN.stone).setInk('held-spear-point');
+    b.at(translation(x, y, z), () => {
+      b.rotateX(Math.PI / 2 - tilt);
+      b.lathe([[0.012, 0], [0.034, 0.04], [0.026, 0.1], [0, 0.17]], { segments: 6, smooth: false });
+    });
+    blob(b, x, y, z, 0.02, 0.02, 0.035, { color: '#cdb37c', pattern: PATTERN.cloth, ink: 'held-spear-bind', segments: 8 });
   } else {
     const tilt = 0.95;
     handle(0.3, tilt, '#8b6440');

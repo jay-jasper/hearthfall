@@ -7,7 +7,9 @@ export type ItemId =
   | 'campfire' | 'firepit' | 'bench' | 'pot' | 'chest' | 'fence' | 'hut'
   // M3: what you find, what the fire makes of it, what the 咕嘟锅 makes of four, and what spoils.
   | 'greens' | 'egg' | 'clam' | 'roastberry' | 'roastegg' | 'roastclam' | 'pinenut'
-  | 'warmstew' | 'skewer' | 'custard' | 'jelly' | 'soup' | 'porridge' | 'hodge' | 'mush' | 'rot';
+  | 'warmstew' | 'skewer' | 'custard' | 'jelly' | 'soup' | 'porridge' | 'hodge' | 'mush' | 'rot'
+  // M4: what creatures leave behind.
+  | 'morsel' | 'meat' | 'roastmorsel' | 'steak' | 'silk' | 'bristle';
 
 /** What an ingredient brings to the 咕嘟锅. */
 export type FoodTag = 'meat' | 'fruit' | 'veg' | 'egg' | 'filler';
@@ -36,6 +38,11 @@ export interface ItemDef {
   durability?: number;
   equip?: 'hand' | 'body';
   tool?: 'axe' | 'pickaxe';
+  /** Held in the hand: damage per hit and the extra reach (gap) it gives. M4. */
+  weapon?: { damage: number; reach: number };
+  /** Worn: share of each hit it takes (armor), and warmth (the scarf). M4. */
+  armor?: number;
+  warmth?: number;
   /** Placing it makes this structure. Pinecones plant a sapling instead. */
   place?: StructureKind | 'sapling';
   /** Seconds of fire it adds to a campfire. */
@@ -58,13 +65,13 @@ export const ITEMS: Record<ItemId, ItemDef> = {
   pinecone: { id: 'pinecone', name: '松果', stack: 20, fuel: 15, place: 'sapling', blurb: '种下去会长成树苗；放在火上烤能剥出松子，下锅也能充数。' },
   rope: { id: 'rope', name: '绳子', stack: 20, blurb: '干草搓的绳子。' },
   board: { id: 'board', name: '木板', stack: 20, fuel: 45, blurb: '在手作台把木头刨平。' },
-  axe: { id: 'axe', name: '斧头', stack: 1, durability: 40, equip: 'hand', tool: 'axe', blurb: '砍树。每砍一下耗 1 点耐久。' },
-  pickaxe: { id: 'pickaxe', name: '镐', stack: 1, durability: 30, equip: 'hand', tool: 'pickaxe', blurb: '敲石堆。每敲一下耗 1 点耐久。' },
+  axe: { id: 'axe', name: '斧头', stack: 1, durability: 40, equip: 'hand', tool: 'axe', weapon: { damage: 10, reach: 0.5 }, blurb: '砍树。每砍一下耗 1 点耐久。' },
+  pickaxe: { id: 'pickaxe', name: '镐', stack: 1, durability: 30, equip: 'hand', tool: 'pickaxe', weapon: { damage: 8, reach: 0.5 }, blurb: '敲石堆。每敲一下耗 1 点耐久。' },
   torch: { id: 'torch', name: '火把', stack: 1, durability: 120 * TICKS_PER_SECOND, equip: 'hand', light: 3, blurb: '拿在手上会一直烧，约两分钟。' },
-  spear: { id: 'spear', name: '长矛', stack: 1, durability: 60, equip: 'hand', blurb: '防身用（战斗在后续阶段）。' },
-  armor: { id: 'armor', name: '木甲', stack: 1, durability: 100, equip: 'body', blurb: '挡伤害（战斗在后续阶段）。' },
+  spear: { id: 'spear', name: '长矛', stack: 1, durability: 60, equip: 'hand', weapon: { damage: 20, reach: 0.9 }, blurb: '够得远，一下 20 点伤害。打一下就退一步。' },
+  armor: { id: 'armor', name: '木甲', stack: 1, durability: 100, equip: 'body', armor: 0.6, blurb: '挡下六成伤害，挡多少就磨掉多少耐久。' },
   strawhat: { id: 'strawhat', name: '草帽', stack: 1, equip: 'body', blurb: '遮阳（效果在后续阶段）。' },
-  scarf: { id: 'scarf', name: '保暖围巾', stack: 1, equip: 'body', blurb: '霜季保暖（体温在后续阶段）。' },
+  scarf: { id: 'scarf', name: '保暖围巾', stack: 1, equip: 'body', warmth: 1, blurb: '霜季戴上，身子凉得慢很多，夜里也冻不着。' },
   mat: { id: 'mat', name: '睡草席', stack: 1, blurb: '铺在火边睡一觉（睡觉在后续阶段）。' },
   basket: { id: 'basket', name: '背篓', stack: 1, equip: 'body', blurb: '背上后背包多 4 格。' },
   campfire: { id: 'campfire', name: '营火', stack: 5, place: 'campfire', blurb: '放在地上点着，加柴能烧更久。' },
@@ -89,6 +96,12 @@ export const ITEMS: Record<ItemId, ItemDef> = {
   porridge: { id: 'porridge', name: '松仁粥', stack: 5, food: { hunger: 45, health: 10, mood: 10, spoil: 8 }, blurb: '松子熬的粥，加一点果子。' },
   hodge: { id: 'hodge', name: '大杂烩', stack: 5, food: { hunger: 50, health: 15, mood: 5, spoil: 5 }, blurb: '什么都放一点，味道也还行。' },
   mush: { id: 'mush', name: '糊糊', stack: 5, food: { hunger: 15, health: 0, mood: -15, spoil: 10 }, blurb: '配不成菜的时候就会煮出这个。能吃，但不开心。' },
+  morsel: { id: 'morsel', name: '小肉', stack: 10, food: { hunger: 10, health: -2, mood: -6, spoil: 1.5, tags: { meat: 0.5 }, roast: 'roastmorsel' }, blurb: '一小块生肉。烤一烤再吃。' },
+  meat: { id: 'meat', name: '肉', stack: 10, food: { hunger: 20, health: -3, mood: -10, spoil: 1.5, tags: { meat: 1 }, roast: 'steak' }, blurb: '刺背猪身上的大块肉。生的别吃。' },
+  roastmorsel: { id: 'roastmorsel', name: '烤小肉', stack: 10, food: { hunger: 15, health: 2, mood: 2, spoil: 2, tags: { meat: 0.5 } }, blurb: '一口一块，油香。' },
+  steak: { id: 'steak', name: '烤肉', stack: 10, food: { hunger: 35, health: 6, mood: 4, spoil: 2, tags: { meat: 1 } }, blurb: '烤得滋滋响的大块肉。' },
+  silk: { id: 'silk', name: '丝线', stack: 20, blurb: '夜爬虫留下的黏丝，搓一搓就是好线。' },
+  bristle: { id: 'bristle', name: '硬鬃', stack: 20, blurb: '刺背猪背上的硬毛，又直又韧。' },
   rot: { id: 'rot', name: '坏掉的食物', stack: 40, fuel: 10, blurb: '放太久坏了。不能吃，丢进火里还能烧一会儿。' },
 };
 

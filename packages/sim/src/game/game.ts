@@ -41,15 +41,19 @@ import { TICK } from '../tick';
 import { DAY_SECONDS, partOf } from '../time';
 import { createWorld, columnAt } from '../world/gen';
 import { worldHash } from '../world/hash';
+import { COMBAT, duskSpawn, fight, hostileNear, mobById, populate, stagger, stepMobs, type Mob, type MobKind } from './creatures';
+import { TEMP, WEATHER, falling, seasonOf, skyAt, stepTemp, stepWeather, wornWarmth, type Weather } from './climate';
 import { BIOME, type LootStack, type Prop, type World } from '../world/types';
 
-export type Verb = 'chop' | 'mine' | 'pick' | 'gather' | 'fuel' | 'place' | 'roast' | 'cook' | 'collect';
+export type Verb = 'chop' | 'mine' | 'pick' | 'gather' | 'fuel' | 'place' | 'roast' | 'cook' | 'collect' | 'attack';
 export type Note =
   | 'needAxe' | 'needPickaxe' | 'bagFull' | 'tooYoung' | 'nothingLeft' | 'cantPlace' | 'needBench'
   | 'missing' | 'later' | 'blocked' | 'noFuel' | 'fireFull' | 'basketFull' | 'bench'
   // M3
   | 'pot' | 'potBusy' | 'noFire' | 'notFood' | 'notRoastable' | 'needFour' | 'notIngredient'
-  | 'mistWarn' | 'mistPushed' | 'ghost' | 'over' | 'stale';
+  | 'mistWarn' | 'mistPushed' | 'ghost' | 'over' | 'stale'
+  // M4
+  | 'burrow' | 'nest' | 'noTarget' | 'frost' | 'freezing';
 
 export type GameEvent =
   | { type: 'gain'; item: ItemId; count: number }
@@ -67,7 +71,13 @@ export type GameEvent =
   | { type: 'spoiled'; item: ItemId; count: number }
   | { type: 'mist'; stage: 'warn' | 'pushed' | 'clear' }
   | { type: 'died'; permanent: boolean }
-  | { type: 'revived' };
+  | { type: 'revived' }
+  // M4: her blow landed (on a creature), a creature's blow landed on her or missed, one fell.
+  | { type: 'struck'; id: number; damage: number }
+  | { type: 'hurt'; amount: number; from: number }
+  | { type: 'missed'; id: number }
+  | { type: 'slain'; id: number; kind: MobKind }
+  | { type: 'season'; season: 'warm' | 'frost' };
 
 export type Command =
   | { type: 'interact'; id: number }
@@ -79,7 +89,8 @@ export type Command =
   | { type: 'cancel' }
   | { type: 'eat'; slot: number }
   | { type: 'roast'; id: number; item: ItemId }
-  | { type: 'cook'; id: number; items: readonly ItemId[] };
+  | { type: 'cook'; id: number; items: readonly ItemId[] }
+  | { type: 'attack'; id: number };
 
 export interface Action {
   verb: Verb;
@@ -117,6 +128,17 @@ export interface Game {
   options: GameOptions;
   spawn: { x: number; z: number };
   deaths: number;
+  // ---- M4 ----
+  /** Creatures, in id order (ids share the prop counter). */
+  mobs: Mob[];
+  /** Where each boar herd grazes. */
+  herds: { x: number; z: number }[];
+  /** Her hit-stun (seconds left) and knockback velocity. */
+  stun: number;
+  knock: { x: number; z: number } | null;
+  /** Body temperature, 0–70°. */
+  temp: number;
+  weather: Weather;
 }
 
 export interface GameInput {
@@ -126,7 +148,7 @@ export interface GameInput {
 
 /** Gap between the player's body and the thing being worked. */
 export const REACH = 0.55;
-export const SWING: Record<Verb, number> = { chop: 0.6, mine: 0.7, pick: 0.5, gather: 0.5, fuel: 0.35, place: 0.4, roast: 1.2, cook: 0.8, collect: 0.5 };
+export const SWING: Record<Verb, number> = { chop: 0.6, mine: 0.7, pick: 0.5, gather: 0.5, fuel: 0.35, place: 0.4, roast: 1.2, cook: 0.8, collect: 0.5, attack: COMBAT.swing };
 const SLOWED: ReadonlySet<Verb> = new Set(['chop', 'mine', 'pick', 'gather']);
 
 /** Seconds per swing now: low mood makes gathering slower. */
@@ -164,6 +186,12 @@ export function createGame(seed: number, size?: number, options: Partial<GameOpt
     options: { hardcore: options.hardcore ?? false, permadeath: options.permadeath ?? false },
     spawn: { x: world.player.x, z: world.player.z },
     deaths: 0,
+    mobs: [],
+    herds: [],
+    stun: 0,
+    knock: null,
+    temp: TEMP.start,
+    weather: { kind: 'clear', amount: 0 },
   };
   return game;
 }
@@ -214,6 +242,10 @@ export function verbFor(game: Game, prop: Prop): Verb | Note {
     case 'clam':
     case 'drop':
       return 'pick';
+    case 'burrow':
+      return 'burrow';
+    case 'nest':
+      return 'nest';
   }
 }
 
@@ -400,6 +432,15 @@ function apply(game: Game, c: Command, events: GameEvent[]): void {
       game.action = { verb: 'cook', target: prop.id, items: [...c.items], t: 0, stuck: 0, lastGap: Infinity };
       return;
     }
+    case 'attack': {
+      const m = mobById(game, c.id);
+      if (!m || m.hidden) {
+        events.push({ type: 'note', note: 'noTarget' });
+        return;
+      }
+      game.action = { verb: 'attack', target: m.id, t: 0, stuck: 0, lastGap: Infinity };
+      return;
+    }
     case 'interact': {
       const prop = propById(game, c.id);
       if (!prop) return;
@@ -438,11 +479,24 @@ function ready(game: Game, tool: 'axe' | 'pickaxe'): boolean {
 
 function tick(game: Game, dir: WorldDir | null, events: GameEvent[]): void {
   const world = game.world;
-  // The first tide comes with the first tick, so a fresh world keeps its generation hash.
-  if (world.time === 0) tide(game, 0);
+  // The first tide (and the creatures' homes) come with the first tick, so a fresh world keeps
+  // its generation hash.
+  if (world.time === 0) {
+    tide(game, 0);
+    populate(game);
+  }
   const day = Math.floor(world.time / DAY_SECONDS);
+  const partBefore = partOf(world.time);
   world.time += TICK;
-  if (Math.floor(world.time / DAY_SECONDS) > day) tide(game, day + 1);
+  const today = Math.floor(world.time / DAY_SECONDS);
+  if (today > day) tide(game, day + 1);
+  if (partBefore !== 'dusk' && partOf(world.time) === 'dusk') duskSpawn(game, today);
+  const season = seasonOf(today);
+  if (season !== game.season) {
+    game.season = season;
+    events.push({ type: 'season', season }, ...(season === 'frost' ? [{ type: 'note', note: 'frost' } as const] : []));
+  }
+  stepWeather(game.weather, skyAt(world.seed, world.time));
   if (game.over) {
     grow(game, events);
     burn(game, events);
@@ -450,6 +504,8 @@ function tick(game: Game, dir: WorldDir | null, events: GameEvent[]): void {
   }
   if (game.ghost) {
     float(game, events);
+  } else if (stagger(game)) {
+    // Hit-stun: she reels back and does nothing else this tick.
   } else if (dir) {
     game.action = null;
     moveBy(world, dir.x * WALK_SPEED * TICK, 0);
@@ -461,6 +517,7 @@ function tick(game: Game, dir: WorldDir | null, events: GameEvent[]): void {
   grow(game, events);
   burn(game, events);
   spoil(game, events);
+  stepMobs(game, events);
   if (!game.ghost) {
     live(game, events);
     mist(game, events);
@@ -474,6 +531,10 @@ function work(game: Game, action: Action, events: GameEvent[]): void {
   let tz: number;
   let gap: number;
   let prop: Prop | undefined;
+  if (action.verb === 'attack') {
+    fight(game, action, events);
+    return;
+  }
   if (action.verb === 'place') {
     tx = action.x!;
     tz = action.z!;
@@ -726,9 +787,11 @@ function grow(game: Game, events: GameEvent[]): void {
 }
 
 function burn(game: Game, events: GameEvent[]): void {
+  // Rain makes fires burn down faster.
+  const rate = 1 + (WEATHER.rainBurn - 1) * falling(game.weather, 'rain');
   for (const prop of game.world.props) {
     if ((prop.kind === 'campfire' || prop.kind === 'firepit') && (prop.fuel ?? 0) > 0) {
-      prop.fuel! -= TICK;
+      prop.fuel! -= TICK * rate;
       if (prop.fuel! <= 0) {
         prop.fuel = 0;
         events.push({ type: 'changed', id: prop.id });
@@ -761,6 +824,10 @@ export function gameHash(game: Game): number {
   h = hash(h, Math.round(game.world.player.x * 1000), Math.round(game.world.player.z * 1000));
   const a = game.action;
   h = hash(h, a ? a.verb : '-', a ? a.target : 0, game.nextId);
+  for (const m of game.mobs) {
+    h = hash(h, m.id, m.kind, m.state, Math.round(m.x * 1000), Math.round(m.z * 1000), Math.round(m.hp * 100), m.hidden ? 1 : 0, Math.round(m.cool * 20));
+  }
+  h = hash(h, Math.round(game.temp * 100), game.weather.kind, Math.round(game.weather.amount * 1000), Math.round(game.stun * 20), game.season);
   return h >>> 0;
 }
 
@@ -868,7 +935,17 @@ function live(game: Game, events: GameEvent[]): void {
   if (night && !byFire) mood += RATES.moodNight;
   if (byFire) mood += RATES.moodFire;
   if (game.mist >= MIST.warn - 1e-6) mood += RATES.moodMist;
+  // M4: hostile creatures close by, and rain.
+  if (hostileNear(game)) mood += RATES.moodHostile;
+  mood += WEATHER.moodRain * falling(game.weather, 'rain');
   v.mood = clamp(v.mood + mood * TICK, 0, VITALS.mood);
+  // M4: body temperature, and the cold below 5°.
+  const before = game.temp;
+  game.temp = stepTemp(game.temp, { season: game.season, part: partOf(game.world.time), weather: game.weather, byFire, worn: wornWarmth(game.inv.body) });
+  if (game.temp < TEMP.freeze) {
+    if (before >= TEMP.freeze) events.push({ type: 'note', note: 'freezing' });
+    v.health -= TEMP.damage * TICK;
+  }
   if (v.health <= 0) die(game, events);
 }
 
@@ -970,6 +1047,8 @@ function die(game: Game, events: GameEvent[]): void {
   game.vitals.mood = Math.floor(game.vitals.mood / 2);
   const home = homeSpot(game, p.x, p.z);
   game.ghost = { x: home.x, z: home.z, t: 0 };
+  game.stun = 0;
+  game.knock = null;
   events.push({ type: 'died', permanent: false });
 }
 

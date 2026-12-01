@@ -1,6 +1,6 @@
 // Every line the HUD shows, in one table (Simplified Chinese only for the MVP; see mvp-plan §1.2).
 
-import type { Note, PropKind, Verb } from '@hearthfall/sim';
+import type { MobKind, Note, PropKind, Verb } from '@hearthfall/sim';
 
 export const NOTE: Record<Note, string> = {
   needAxe: '要先做一把斧头才能砍树',
@@ -29,6 +29,17 @@ export const NOTE: Record<Note, string> = {
   ghost: '小灯正飘回火边……',
   over: '这一局结束了',
   stale: '有点不新鲜了',
+  burrow: '跳跳兔的洞。兔子受惊会钻进去',
+  nest: '丝团巢：夜爬虫的窝。白天靠近也会被咬',
+  noTarget: '附近没有能打的生物',
+  frost: '霜季来了：夜里很冷，戴上围巾、守着火',
+  freezing: '冻得发抖，在掉血……快去火边，或者戴上围巾',
+};
+
+export const MOB_NAME: Record<MobKind, string> = {
+  rabbit: '跳跳兔',
+  boar: '刺背猪',
+  crawler: '夜爬虫',
 };
 
 export const VERB: Record<Verb, string> = {
@@ -41,6 +52,7 @@ export const VERB: Record<Verb, string> = {
   roast: '烤',
   cook: '下锅',
   collect: '盛出',
+  attack: '攻击',
 };
 
 export const NAME: Record<PropKind, string> = {
@@ -55,6 +67,8 @@ export const NAME: Record<PropKind, string> = {
   pot: '咕嘟锅',
   clam: '蛤蜊',
   drop: '掉落的包袱',
+  burrow: '兔子洞',
+  nest: '丝团巢',
 };
 
 /** What a verb on a prop gets you, for the hover hint. */
@@ -72,4 +86,4 @@ export function actionHint(kind: PropKind, verb: Verb, stage?: string): string {
   return VERB[verb];
 }
 
-export const HELP = 'WASD 走动 · 左键点东西采集/添柴 · 空格 对最近的东西动手 · 1–0 用快捷栏（点食物就吃）· E 吃 · R 在火边烤 · C 合成 · Esc 取消 · 右键拖动转镜头，滚轮远近';
+export const HELP = 'WASD 走动 · 左键点东西采集/添柴、点生物攻击 · 空格 对最近的东西动手 · F 攻击最近的生物 · 1–0 用快捷栏（点食物就吃）· E 吃 · R 在火边烤 · C 合成 · Esc 取消 · 右键拖动转镜头，滚轮远近';

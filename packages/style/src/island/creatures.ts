@@ -1,0 +1,245 @@
+// M4 creatures and their homes, drawn in code like everything else on the island: soft painted
+// bodies with a fuzzy rim (the `hair` pattern), a few ink groups each. Placeholder names from the
+// plan (docs/mvp-plan.md §2.10): 跳跳兔, 刺背猪, 夜爬虫 and the 丝团巢.
+//
+// Bodies are built once per kind at the origin, facing +z with feet on y = 0; each creature rides
+// one slot whose matrix (creatureMatrix) carries the hop, the walk, the wind-up and the lunge.
+
+import { compose, rotationX, rotationY, rotationZ, scaling, translation, type Mat4 } from '@/core/mat4';
+import { hash } from '@/core/rand';
+import { MeshBuilder, PATTERN, type MeshData } from '@/gen/mesh';
+import { blob } from './props';
+
+export type CreatureKind = 'rabbit' | 'boar' | 'crawler';
+
+const u = (seed: number, ...k: (number | string)[]): number => (hash(seed, ...k) % 1000) / 1000;
+
+/** A round tube from a to b (legs, tusks, silk strands). */
+function limb(b: MeshBuilder, a: readonly [number, number, number], to: readonly [number, number, number], r0: number, r1 = r0 * 0.7, segments = 6): void {
+  const dx = to[0] - a[0], dy = to[1] - a[1], dz = to[2] - a[2];
+  const len = Math.hypot(dx, dy, dz);
+  if (len < 1e-6) return;
+  b.at(translation(a[0], a[1], a[2]), () => {
+    b.rotateY(Math.atan2(dx, dz));
+    b.rotateX(Math.acos(Math.max(-1, Math.min(1, dy / len))));
+    b.lathe([[r0, 0], [(r0 + r1) / 2, len * 0.5], [r1, len]], { segments, smooth: true, capBottom: true, capTop: true });
+  });
+}
+
+/** 跳跳兔: a cream puff of a rabbit with long ears and a white tail. */
+export function rabbitMesh(): MeshData {
+  const b = new MeshBuilder({ ink: 'rabbit' });
+  const fur = '#eadfca';
+  blob(b, 0, 0.15, -0.03, 0.13, 0.12, 0.16, { color: fur, pattern: PATTERN.hair, ink: 'rabbit-body', segments: 14 });
+  blob(b, 0, 0.27, 0.11, 0.092, 0.085, 0.095, { color: '#efe5d2', pattern: PATTERN.hair, ink: 'rabbit-head', segments: 12 });
+  // Haunches, a little darker, so the hop reads.
+  for (const s of [-1, 1]) {
+    blob(b, s * 0.085, 0.09, -0.07, 0.05, 0.065, 0.09, { color: '#ddcfb5', pattern: PATTERN.hair, ink: 'rabbit-leg', segments: 10 });
+    blob(b, s * 0.05, 0.03, 0.08, 0.025, 0.03, 0.04, { color: '#ddcfb5', pattern: PATTERN.none, ink: 'rabbit-paw', segments: 8 });
+    // Ears: tall and soft, leaning back, pink inside.
+    b.at(translation(s * 0.04, 0.33, 0.09), () => {
+      b.rotateZ(-s * 0.18);
+      b.rotateX(-0.35);
+      blob(b, 0, 0.09, 0, 0.03, 0.1, 0.022, { color: fur, pattern: PATTERN.hair, ink: 'rabbit-ear', segments: 10 });
+      blob(b, 0, 0.09, 0.012, 0.016, 0.075, 0.012, { color: '#e8b7ae', pattern: PATTERN.none, ink: 'rabbit-ear-in', segments: 8 });
+    });
+    blob(b, s * 0.05, 0.29, 0.185, 0.013, 0.015, 0.01, { color: '#2e2622', pattern: PATTERN.none, ink: 'rabbit-eye', segments: 6 });
+  }
+  blob(b, 0, 0.25, 0.2, 0.016, 0.012, 0.012, { color: '#d99a92', pattern: PATTERN.none, ink: 'rabbit-nose', segments: 6 });
+  blob(b, 0, 0.18, -0.19, 0.05, 0.05, 0.045, { color: '#fbf8f0', pattern: PATTERN.hair, ink: 'rabbit-tail', segments: 8 });
+  return b.build();
+}
+
+/** 刺背猪: a round brown boar with a ridge of stiff dark bristles, a pink snout and two small tusks. */
+export function boarMesh(): MeshData {
+  const b = new MeshBuilder({ ink: 'boar' });
+  const hide = '#8c644a';
+  blob(b, 0, 0.36, -0.02, 0.25, 0.22, 0.36, { color: hide, pattern: PATTERN.hair, ink: 'boar-body', segments: 16 });
+  blob(b, 0, 0.36, 0.33, 0.16, 0.15, 0.16, { color: '#946b50', pattern: PATTERN.hair, ink: 'boar-head', segments: 14 });
+  blob(b, 0, 0.31, 0.49, 0.075, 0.065, 0.05, { color: '#c48d77', pattern: PATTERN.none, ink: 'boar-snout', segments: 10 });
+  for (const s of [-1, 1]) {
+    blob(b, s * 0.028, 0.315, 0.535, 0.012, 0.016, 0.008, { color: '#5b3d34', pattern: PATTERN.none, ink: 'boar-nostril', segments: 6 });
+    b.setColor('#f1e8d6').setPattern(PATTERN.none).setInk('boar-tusk').setSway(0);
+    limb(b, [s * 0.06, 0.27, 0.47], [s * 0.085, 0.34, 0.53], 0.016, 0.004);
+    blob(b, s * 0.075, 0.42, 0.44, 0.016, 0.018, 0.012, { color: '#2a211d', pattern: PATTERN.none, ink: 'boar-eye', segments: 6 });
+    // Ears, pricked and a little floppy at the tip.
+    b.at(translation(s * 0.1, 0.49, 0.3), () => {
+      b.rotateZ(-s * 0.5);
+      blob(b, 0, 0.04, 0, 0.04, 0.06, 0.02, { color: '#7d573f', pattern: PATTERN.hair, ink: 'boar-ear', segments: 8 });
+    });
+    // Short stout legs.
+    for (const z of [-0.2, 0.18]) {
+      b.setColor('#5e4232').setPattern(PATTERN.none).setInk('boar-leg').setSway(0);
+      limb(b, [s * 0.14, 0.24, z], [s * 0.15, 0.0, z + 0.01], 0.055, 0.045, 8);
+    }
+  }
+  // The ridge of bristles that gives it its name.
+  b.setColor('#4a372b').setPattern(PATTERN.none).setInk('boar-bristle').setSway(0);
+  for (let i = 0; i < 9; i++) {
+    const z = 0.3 - i * 0.075;
+    const y = 0.54 + Math.sin((i / 8) * Math.PI) * 0.045;
+    const lean = -0.35 - i * 0.05;
+    for (const s of [-1, 0, 1]) {
+      if (s !== 0 && (i === 0 || i === 8)) continue;
+      const h = 0.1 + u(i, s, 'bristle') * 0.05 - Math.abs(s) * 0.03;
+      limb(b, [s * 0.05, y - Math.abs(s) * 0.02, z], [s * 0.09, y + h, z + Math.sin(lean) * h], 0.018, 0.003, 5);
+    }
+  }
+  b.setColor(hide).setPattern(PATTERN.none).setInk('boar-tail');
+  limb(b, [0, 0.42, -0.37], [0.03, 0.47, -0.45], 0.015, 0.008, 5);
+  return b.build();
+}
+
+/** 夜爬虫: a plum-dark crawler, round abdomen, eight thin bent legs, a cluster of warm eyes. */
+export function crawlerMesh(): MeshData {
+  const b = new MeshBuilder({ ink: 'crawler' });
+  blob(b, 0, 0.22, -0.13, 0.19, 0.16, 0.22, { color: '#4b3a55', pattern: PATTERN.hair, ink: 'crawler-body', segments: 14 });
+  // A paler mark on the back, like a smudge of chalk.
+  blob(b, 0, 0.36, -0.15, 0.08, 0.025, 0.1, { color: '#8a7896', pattern: PATTERN.none, ink: 'crawler-mark', segments: 10 });
+  blob(b, 0, 0.19, 0.11, 0.12, 0.1, 0.12, { color: '#3e3148', pattern: PATTERN.hair, ink: 'crawler-head', segments: 12 });
+  // Eyes: two big, two small, warm and self-lit so they read at night.
+  for (const [x, y, r] of [[-0.045, 0.24, 0.026], [0.045, 0.24, 0.026], [-0.085, 0.21, 0.015], [0.085, 0.21, 0.015]] as const) {
+    blob(b, x, y, 0.215, r, r, r * 0.8, { color: '#ffc76a', pattern: PATTERN.glow, ink: 'crawler-eye', segments: 8 });
+  }
+  // Fangs.
+  b.setColor('#d9cfc0').setPattern(PATTERN.none).setInk('crawler-fang').setSway(0);
+  for (const s of [-1, 1]) limb(b, [s * 0.03, 0.14, 0.2], [s * 0.025, 0.08, 0.23], 0.012, 0.003, 5);
+  // Legs: up to a knee, then down to the ground, splayed.
+  b.setColor('#33283b').setPattern(PATTERN.none).setInk('crawler-leg').setSway(0);
+  for (const s of [-1, 1]) {
+    for (let i = 0; i < 4; i++) {
+      const z = 0.17 - i * 0.075;
+      const fan = (i - 1.5) * 0.45;
+      const hip: [number, number, number] = [s * 0.09, 0.19, z];
+      const knee: [number, number, number] = [s * 0.25, 0.33, z + Math.sin(fan) * 0.12];
+      const foot: [number, number, number] = [s * 0.36, 0.0, z + Math.sin(fan) * 0.24];
+      limb(b, hip, knee, 0.018, 0.014, 5);
+      limb(b, knee, foot, 0.014, 0.007, 5);
+    }
+  }
+  return b.build();
+}
+
+export function creatureMesh(kind: CreatureKind): MeshData {
+  return kind === 'rabbit' ? rabbitMesh() : kind === 'boar' ? boarMesh() : crawlerMesh();
+}
+
+/** A 跳跳兔 burrow: a little mound of turned earth round a dark hole. */
+export function burrowMesh(x: number, z: number, groundY: number, id = 0): MeshData {
+  const b = new MeshBuilder({ ink: 'burrow' });
+  b.at(translation(x, groundY, z), () => {
+    b.setSway(0);
+    b.rotateY(u(id, 'burrow') * Math.PI * 2);
+    for (let i = 0; i < 7; i++) {
+      const a = (i / 7) * Math.PI * 2;
+      const r = 0.2 + u(id, i, 'clod') * 0.04;
+      blob(b, Math.cos(a) * r, 0.02, Math.sin(a) * r, 0.09 + u(id, i, 's') * 0.03, 0.05, 0.08, { color: i % 2 ? '#9a7d5c' : '#8b6f50', pattern: PATTERN.dirt, ink: 'burrow-earth', segments: 9 });
+    }
+    blob(b, 0, 0.012, 0, 0.14, 0.02, 0.11, { color: '#2f2620', pattern: PATTERN.none, ink: 'burrow-hole', segments: 12 });
+  });
+  return b.build();
+}
+
+/** A 丝团巢: a pale tangle of silk heaped round a stump, wisps tying it to the ground, a dark mouth. */
+export function nestMesh(x: number, z: number, groundY: number, id = 0): MeshData {
+  const b = new MeshBuilder({ ink: 'nest' });
+  b.at(translation(x, groundY, z), () => {
+    b.setSway(0);
+    b.rotateY(u(id, 'nest') * Math.PI * 2);
+    const puffs: [number, number, number, number][] = [
+      [0, 0.3, 0, 0.42], [0.18, 0.55, 0.05, 0.3], [-0.16, 0.6, -0.04, 0.28], [0.02, 0.82, 0.02, 0.22],
+      [0.24, 0.22, -0.18, 0.22], [-0.26, 0.2, 0.15, 0.24], [0.05, 0.98, -0.02, 0.12],
+    ];
+    puffs.forEach(([px, py, pz, r], i) => {
+      const tone = ['#ebe7ef', '#e2dde9', '#f2eff4', '#dcd6e3'][i % 4]!;
+      blob(b, px, py, pz, r * (1 + u(id, i, 'w') * 0.15), r * 0.85, r, { color: tone, pattern: PATTERN.hair, ink: 'nest-silk', segments: 12 });
+    });
+    // The mouth, low on one side.
+    blob(b, 0, 0.22, 0.36, 0.13, 0.1, 0.06, { color: '#3b3141', pattern: PATTERN.none, ink: 'nest-mouth', segments: 10 });
+    // Silk guy-lines out to the grass.
+    b.setColor('#e9e5ee').setPattern(PATTERN.none).setInk('nest-strand');
+    for (let i = 0; i < 7; i++) {
+      const a = (i / 7) * Math.PI * 2 + u(id, i, 'a') * 0.5;
+      const from: [number, number, number] = [Math.cos(a) * 0.2, 0.55 + u(id, i, 'h') * 0.35, Math.sin(a) * 0.2];
+      const to: [number, number, number] = [Math.cos(a) * (0.75 + u(id, i, 'r') * 0.3), 0, Math.sin(a) * (0.75 + u(id, i, 'r') * 0.3)];
+      limb(b, from, to, 0.008, 0.004, 4);
+    }
+    // A few caught leaves and dark specks: something lives in here.
+    for (let i = 0; i < 5; i++) {
+      const a = u(id, i, 'leaf') * Math.PI * 2;
+      blob(b, Math.cos(a) * 0.3, 0.25 + u(id, i, 'ly') * 0.5, Math.sin(a) * 0.3, 0.04, 0.012, 0.03, { color: i % 2 ? '#a88a4f' : '#6f6a3f', pattern: PATTERN.none, ink: 'nest-leaf', segments: 6 });
+    }
+  });
+  return b.build();
+}
+
+export interface CreaturePose {
+  kind: CreatureKind;
+  x: number;
+  /** Ground height under it. */
+  y: number;
+  z: number;
+  yaw: number;
+  /** Walk or hop cycle, radians. */
+  phase: number;
+  moving: boolean;
+  /** 0–1 through a wind-up (rearing back), or below 0 when not winding up. */
+  windup: number;
+  /** 0–1: just hit (a squash and a jolt). */
+  flash: number;
+  /** 0–1: fading out after it falls. */
+  fade: number;
+}
+
+const ease = (t: number): number => t * t * (3 - 2 * t);
+
+/** The slot matrix: feet on the ground, facing yaw, with the motion of the moment on top. */
+export function creatureMatrix(p: CreaturePose): Mat4 {
+  let lift = 0, tilt = 0, roll = 0, fwd = 0, sx = 1, sy = 1;
+  const s = Math.sin(p.phase);
+  if (p.kind === 'rabbit') {
+    if (p.moving) {
+      // Hops: up and forward in arcs, nose down on landing.
+      const hop = Math.abs(Math.sin(p.phase * 0.5));
+      lift = hop * 0.13;
+      tilt = Math.cos(p.phase * 0.5) * 0.18 * Math.sign(Math.sin(p.phase * 0.5));
+      sy = 1 + hop * 0.08;
+      sx = 1 - hop * 0.04;
+    } else {
+      sy = 1 + Math.sin(p.phase * 0.8) * 0.02; // breathing
+    }
+  } else if (p.kind === 'boar') {
+    lift = p.moving ? Math.abs(s) * 0.025 : Math.sin(p.phase * 0.3) * 0.005;
+    roll = p.moving ? s * 0.04 : 0;
+    tilt = p.moving ? 0 : 0.06 + Math.sin(p.phase * 0.25) * 0.04; // head down, grazing
+  } else {
+    lift = p.moving ? Math.abs(Math.sin(p.phase * 2)) * 0.02 : 0;
+    roll = p.moving ? Math.sin(p.phase * 2) * 0.05 : Math.sin(p.phase * 0.6) * 0.02;
+  }
+  if (p.windup >= 0) {
+    // Rear back over the wind-up, then the lunge snaps forward in its last fifth.
+    const w = Math.min(1, p.windup);
+    const back = w < 0.8 ? ease(w / 0.8) : 1 - ease((w - 0.8) / 0.2);
+    const lunge = w < 0.8 ? 0 : Math.sin(((w - 0.8) / 0.2) * Math.PI);
+    tilt = -back * (p.kind === 'crawler' ? 0.55 : 0.25) + lunge * 0.15;
+    fwd = -back * 0.08 + lunge * 0.22;
+    lift += back * (p.kind === 'crawler' ? 0.05 : 0.02);
+    roll = Math.sin(p.phase * 9) * 0.03 * back; // a tremble as it gathers
+  }
+  if (p.flash > 0) {
+    const f = p.flash;
+    sy *= 1 - 0.18 * f;
+    sx *= 1 + 0.12 * f;
+    tilt -= 0.2 * f;
+  }
+  const sink = p.fade > 0 ? ease(p.fade) : 0;
+  const shrink = 1 - sink * 0.35;
+  return compose(
+    translation(p.x, p.y + lift - sink * 0.08, p.z),
+    rotationY(p.yaw),
+    translation(0, 0, fwd),
+    rotationX(tilt),
+    rotationZ(roll + (p.fade > 0 ? sink * 1.2 : 0)),
+    scaling(sx * shrink, sy * shrink, sx * shrink),
+  );
+}

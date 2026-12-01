@@ -1,12 +1,12 @@
 // Three round dials for hunger, health and mood: a painted ring of colour that drains as the value
 // falls, on the same paper and ink as the item icons. Low values pulse gently instead of flashing.
 
-import { LOW_MOOD, MIST, VITALS, type Game } from '@hearthfall/sim';
+import { LOW_MOOD, MIST, TEMP, VITALS, type Game } from '@hearthfall/sim';
 
 const INK = '#3a2f2a';
 
 interface Dial {
-  key: 'hunger' | 'health' | 'mood';
+  key: 'hunger' | 'health' | 'mood' | 'temp';
   name: string;
   color: string;
   low: number;
@@ -37,7 +37,18 @@ const DIALS: Dial[] = [
     // a little flower
     icon: `${[0, 72, 144, 216, 288].map((a) => `<ellipse cx="16" cy="11" rx="3" ry="4.2" transform="rotate(${a} 16 16)" fill="#f2d48a" stroke="${INK}" stroke-width="1" filter="url(#ink)"/>`).join('')}<circle cx="16" cy="16" r="3" fill="#e79a52" stroke="${INK}" stroke-width="1" filter="url(#ink)"/>`,
   },
+  {
+    // M4: body temperature, 0–70°.
+    key: 'temp',
+    name: '体温',
+    color: '#6f9ec4',
+    low: TEMP.freeze + 5,
+    // a little thermometer
+    icon: `<path d="M14 21 V8 Q14 5.5 16 5.5 Q18 5.5 18 8 V21 Q21 23 20 26 Q19 28.5 16 28.5 Q13 28.5 12 26 Q11 23 14 21 Z" fill="#f4efe4" stroke="${INK}" stroke-width="1.2" filter="url(#ink)"/><circle cx="16" cy="25" r="2.6" fill="#d96a54"/><path d="M16 23 V12" stroke="#d96a54" stroke-width="1.8" stroke-linecap="round"/>`,
+  },
 ];
+
+const MAX = { ...VITALS, temp: TEMP.max };
 
 const R = 24;
 const C = 2 * Math.PI * R;
@@ -71,15 +82,16 @@ export function createVitals(root: HTMLElement): VitalsHud {
   return {
     update(game) {
       const v = game.vitals;
-      const vals = DIALS.map((d) => Math.round(v[d.key]));
-      const st = game.over ? '这一局结束了' : game.ghost ? '小灯化作了一缕轻烟，正飘回火边' : game.mist >= MIST.warn - 1e-6 ? '夜雾围上来了' : game.mist > 0.5 ? '黑暗里有点冷……' : '';
+      const vals = DIALS.map((d) => Math.round(d.key === 'temp' ? game.temp : v[d.key]));
+      const st = game.over ? '这一局结束了' : game.ghost ? '小灯化作了一缕轻烟，正飘回火边' : game.mist >= MIST.warn - 1e-6 ? '夜雾围上来了'
+        : game.temp < TEMP.freeze ? '冻得发抖，在掉血……快去火边' : game.mist > 0.5 ? '黑暗里有点冷……' : game.temp < TEMP.freeze + 5 ? '好冷……' : '';
       const s = `${vals.join(',')}|${st}`;
       if (s === sig) return;
       sig = s;
       DIALS.forEach((d, i) => {
-        const frac = Math.max(0, Math.min(1, vals[i]! / VITALS[d.key]));
+        const frac = Math.max(0, Math.min(1, vals[i]! / MAX[d.key]));
         arcs[i]!.setAttribute('stroke-dashoffset', (C * (1 - frac)).toFixed(1));
-        nums[i]!.textContent = String(vals[i]);
+        nums[i]!.textContent = d.key === 'temp' ? `${vals[i]}°` : String(vals[i]);
         dials[i]!.classList.toggle('low', vals[i]! <= d.low);
       });
       status.textContent = st;

@@ -376,7 +376,7 @@ export function heroParts(): HeroPart[] {
   ];
 }
 
-export type HeroAct = 'chop' | 'mine' | 'pick' | 'gather' | 'fuel' | 'place';
+export type HeroAct = 'chop' | 'mine' | 'pick' | 'gather' | 'fuel' | 'place' | 'attack';
 
 export interface HeroPose {
   x: number;
@@ -406,6 +406,12 @@ function workPose(act: HeroAct, t: number): { armR: number; armL: number; lean: 
     const up = t < 0.62 ? ease(t / 0.62) : 1 - ease((t - 0.62) / 0.38);
     const armR = -0.55 - up * 2.1;
     return { armR, armL: -0.35 - up * 0.5, lean: (1 - up) * 0.16 - 0.04, head: -0.06 + (1 - up) * 0.1 };
+  }
+  if (act === 'attack') {
+    // A spear jab: draw the arm back through the wind-up, then thrust hard (the last third).
+    const back = t < 0.66 ? ease(t / 0.66) : 1 - ease((t - 0.66) / 0.34);
+    const thrust = t < 0.66 ? 0 : Math.sin(((t - 0.66) / 0.34) * Math.PI);
+    return { armR: -0.5 + back * 0.55 - thrust * 1.05, armL: -0.45 - thrust * 0.35, lean: -0.05 * back + 0.22 * thrust, head: 0.04 * thrust };
   }
   const reach = Math.sin(Math.PI * t);
   if (act === 'pick' || act === 'gather') return { armR: -0.9 * reach - 0.2, armL: -0.8 * reach - 0.15, lean: 0.32 * reach, head: 0.18 * reach };

@@ -19,6 +19,8 @@ export const RATES = {
   moodNight: -0.2,
   moodFire: 0.15,
   moodMist: -1,
+  /** M4: a hostile creature within a few steps. */
+  moodHostile: -0.5,
 } as const;
 
 /** Below this mood, gathering takes 25% longer per swing (20% slower) and the view fades. */

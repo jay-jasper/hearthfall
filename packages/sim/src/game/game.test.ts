@@ -1,3 +1,4 @@
+import { FROST_DAY } from './climate';
 import { describe, expect, test } from 'vitest';
 import { ITEMS } from '../content/items';
 import { addItem, countOf, createInventory } from '../inventory/inventory';
@@ -159,7 +160,9 @@ describe('gathering and regrowth', () => {
     expect(propById(game, berry.id)!.picked).toBe(false);
     // The frost season holds berries back.
     run(game, { type: 'interact', id: berry.id });
-    game.season = 'frost';
+    // Jump to the frost (day 7); a scarf keeps the cold from ending the test early.
+    game.world.time = FROST_DAY * DAY_SECONDS;
+    game.inv.body = { item: 'scarf', count: 1 };
     stepGame(game, { dir: null }, Math.round((2.5 * DAY_SECONDS) / TICK));
     expect(propById(game, berry.id)!.picked).toBe(true);
     addItem(game.inv, 'pickaxe', 1);

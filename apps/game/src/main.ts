@@ -2,6 +2,12 @@ import {
   DAY_SECONDS,
   ITEMS,
   MIST,
+  MOBS,
+  falling,
+  isHostile,
+  mobById,
+  nearestMob,
+  pickMob,
   swingTime,
   addItem,
   bagSize,
@@ -26,16 +32,17 @@ import {
   type GameOptions,
   type GameEvent,
   type ItemId,
+  type MobKind,
   type Note,
   type PickHit,
   type Prop,
   type Verb,
 } from '@hearthfall/sim';
-import { CELL_H, DRAG_THRESHOLD_PX, createIslandView, type HeldTool, type HeroAct, type IslandCameraSettings, type IslandProp } from '@hearthfall/style';
+import { CELL_H, DRAG_THRESHOLD_PX, createIslandView, type HeldTool, type HeroAct, type IslandCameraSettings, type IslandCreature, type IslandProp } from '@hearthfall/style';
 import { createHud } from './hud/hud';
 import { showOver, showStart } from './hud/screens';
 import { createVitals } from './hud/vitals';
-import { HELP, NAME, NOTE, actionHint } from './hud/text';
+import { HELP, MOB_NAME, NAME, NOTE, actionHint } from './hud/text';
 
 declare global {
   interface Window {
@@ -45,6 +52,11 @@ declare global {
       /** Dev screenshots only: put 小灯 somewhere (never used by the game loop or replays). */
       teleport(x: number, z: number, yaw?: number): void;
       props(): { id: number; kind: string; x: number; z: number }[];
+      /** Dev only: creatures, and putting one somewhere (screenshots of a fight). */
+      mobs(): { id: number; kind: string; x: number; z: number; state: string; hp: number; hidden: boolean }[];
+      placeMob(id: number, x: number, z: number, angry?: number): void;
+      setTime(t: number): void;
+      setTemp(t: number): void;
       probeGpu(n?: number): { sceneMs: number; postMs: number };
       /** Dev only: what the game would do, for scripted walk-throughs. */
       send(command: Command): void;
@@ -52,6 +64,7 @@ declare global {
       state(): {
         x: number; z: number; time: number; busy: boolean; bag: { item: string; count: number; fresh?: number }[]; hand: string | null;
         vitals: { hunger: number; health: number; mood: number }; mist: number; ghost: boolean; over: boolean; started: boolean;
+        temp: number; season: string; weather: { kind: string; amount: number }; body: string | null;
       };
       /** Dev only: set the dials (screenshots of low mood, hunger). */
       setVitals(v: Partial<{ hunger: number; health: number; mood: number }>): void;
@@ -64,7 +77,7 @@ declare global {
 }
 
 /** The pose each verb borrows: roasting holds food out like feeding a fire, cooking like placing. */
-const HERO_ACT: Record<Verb, HeroAct> = { chop: 'chop', mine: 'mine', pick: 'pick', gather: 'gather', fuel: 'fuel', place: 'place', roast: 'fuel', cook: 'place', collect: 'pick' };
+const HERO_ACT: Record<Verb, HeroAct> = { chop: 'chop', mine: 'mine', pick: 'pick', gather: 'gather', fuel: 'fuel', place: 'place', roast: 'fuel', cook: 'place', collect: 'pick', attack: 'attack' };
 
 const PART: Record<DayPart, string> = { day: '白天', dusk: '黄昏', night: '夜晚', dawn: '黎明' };
 const ORDER: DayPart[] = ['day', 'dusk', 'night', 'dawn'];
@@ -152,6 +165,24 @@ if (import.meta.env.DEV) {
       if (yaw !== undefined) world.player.yaw = yaw;
     },
     props: () => world.props.map((p) => ({ id: p.id, kind: p.kind, x: p.x, z: p.z })),
+    mobs: () => game.mobs.map((m) => ({ id: m.id, kind: m.kind, x: m.x, z: m.z, state: m.state, hp: m.hp, hidden: m.hidden })),
+    placeMob: (id, x, z, angry) => {
+      const m = mobById(game, id);
+      if (!m) return;
+      m.x = x;
+      m.z = z;
+      m.hidden = false;
+      m.state = 'wander';
+      m.gx = x;
+      m.gz = z;
+      if (angry !== undefined) m.angry = angry;
+    },
+    setTime: (t) => {
+      world.time = t;
+    },
+    setTemp: (t) => {
+      game.temp = t;
+    },
     probeGpu: (n) => view.probeGpu(n),
     send,
     give: (item, count) => {
@@ -165,6 +196,10 @@ if (import.meta.env.DEV) {
       bag: game.inv.slots.filter((s) => s !== null).map((s) => ({ item: s!.item, count: s!.count, ...(s!.fresh !== undefined ? { fresh: s!.fresh } : {}) })),
       hand: game.inv.hand?.item ?? null,
       vitals: { ...game.vitals },
+      temp: game.temp,
+      season: game.season,
+      weather: { ...game.weather },
+      body: game.inv.body?.item ?? null,
       mist: game.mist,
       ghost: game.ghost !== null,
       over: game.over,
@@ -251,6 +286,10 @@ window.addEventListener('keydown', (event) => {
     const prop = nearestWork();
     if (prop) send({ type: 'interact', id: prop.id });
     else hud.toast('附近没有能动手的东西');
+  } else if (event.code === 'KeyF') {
+    const m = nearestMob(game);
+    if (m) send({ type: 'attack', id: m.id });
+    else hud.toast(NOTE.noTarget);
   } else if (event.code === 'KeyC') {
     hud.toggleCraft();
   } else if (event.code === 'KeyE') {
@@ -292,7 +331,9 @@ canvas.addEventListener('pointerdown', (event) => {
     }
     const ray = view.ray(at.x, at.y);
     selected = ray ? pickWorld(world, ray) : null;
-    if (selected && selected.kind !== 'player') send({ type: 'interact', id: selected.id });
+    const mob = ray ? pickMob(game, ray) : null;
+    if (mob && (!selected || mob.t <= selected.t + 0.3)) send({ type: 'attack', id: mob.id });
+    else if (selected && selected.kind !== 'player') send({ type: 'interact', id: selected.id });
     return;
   }
   if (event.button !== 2) return;
@@ -386,11 +427,72 @@ const handle = (events: GameEvent[]): void => {
       case 'revived':
         hud.toast('小灯在火边醒了过来', 'gain');
         break;
+      case 'struck':
+        flashAt.set(e.id, 1);
+        break;
+      case 'hurt':
+        hud.toast(`被咬了一口 · 生命 -${Math.round(e.amount * 10) / 10}`);
+        hurtFlash = 1;
+        break;
+      case 'slain': {
+        flashAt.delete(e.id);
+        const seen = mobSeen.get(e.id);
+        if (seen) dying.push({ ...seen, t: 0 });
+        hud.toast(`打倒了${MOB_NAME[e.kind]}`, 'gain');
+        break;
+      }
+      case 'season':
+        break;
       default:
         break;
     }
   }
   for (const [item, n] of gained) hud.toast(`+${n} ${ITEMS[item].name}`, 'gain');
+};
+
+// M4: what the page remembers about each creature it draws: its gait, a hit flash, and the ones
+// fading out after they fall.
+const flashAt = new Map<number, number>();
+const mobSeen = new Map<number, IslandCreature & { gait: number }>();
+const dying: (IslandCreature & { t: number })[] = [];
+let hurtFlash = 0;
+const SEE = 30;
+
+const drawCreatures = (dt: number, now: number): void => {
+  const list: IslandCreature[] = [];
+  const { x: px, z: pz } = world.player;
+  for (const m of game.mobs) {
+    if (m.hidden || Math.abs(m.x - px) > SEE || Math.abs(m.z - pz) > SEE) {
+      mobSeen.delete(m.id);
+      continue;
+    }
+    const prev = mobSeen.get(m.id);
+    const step = prev ? Math.hypot(m.x - prev.x, m.z - prev.z) : 0;
+    const gait = (prev?.gait ?? m.id) + step * (m.kind === 'rabbit' ? 9 : m.kind === 'crawler' ? 7 : 5);
+    const moving = step > 1e-4 || (prev?.moving === true && m.state !== 'graze' && m.state !== 'rest' && m.state !== 'windup' && m.state !== 'hide' && m.state !== 'chase');
+    const flash = flashAt.get(m.id) ?? 0;
+    if (flash > 0) flashAt.set(m.id, Math.max(0, flash - dt * 4));
+    const c = {
+      id: m.id, kind: m.kind, x: m.x, z: m.z, yaw: m.yaw,
+      phase: step > 1e-4 ? gait : gait + now / 1000,
+      moving: step > 1e-4 || (moving && step > 0),
+      windup: m.state === 'windup' ? m.t / MOBS[m.kind].windup : -1,
+      flash, fade: 0,
+    };
+    mobSeen.set(m.id, { ...c, gait });
+    list.push(c);
+  }
+  for (let i = dying.length - 1; i >= 0; i--) {
+    const d = dying[i]!;
+    d.t += dt;
+    if (d.t >= 0.7) {
+      dying.splice(i, 1);
+      continue;
+    }
+    // A fallen creature keeps its slot (negative id) while it fades to an ink shell.
+    list.push({ ...d, id: -d.id, moving: false, windup: -1, flash: 0, fade: d.t / 0.7 });
+  }
+  view.setCreatures(list);
 };
 
 /** Camera yaw (degrees) the view is swinging to, so a worked prop is not between it and 小灯. */
@@ -453,7 +555,9 @@ const frame = (now: number): void => {
     actT: working ? working.t / swingTime(game, working.verb) : 0,
   });
   const hand = game.inv.hand?.item;
-  view.setHeld(hand === 'axe' || hand === 'pickaxe' || hand === 'torch' ? (hand as HeldTool) : null);
+  view.setHeld(hand === 'axe' || hand === 'pickaxe' || hand === 'torch' || hand === 'spear' ? (hand as HeldTool) : null);
+  drawCreatures(dt, now);
+  hurtFlash = Math.max(0, hurtFlash - dt * 3);
 
   // The light: the nearest burning fire, else the torch in hand.
   let fire: Parameters<typeof view.setFire>[0] = null;
@@ -508,8 +612,13 @@ const frame = (now: number): void => {
     if (mouse && !pointer) {
       const ray = view.ray(mouse.x, mouse.y);
       const hit = ray ? pickWorld(world, ray) : null;
-      const prop = hit && hit.kind !== 'player' ? propById(game, hit.id) : undefined;
-      if (prop) {
+      const mobHit = ray ? pickMob(game, ray) : null;
+      const mob = mobHit && (!hit || mobHit.t <= hit.t + 0.3) ? mobById(game, mobHit.id) : undefined;
+      const prop = !mob && hit && hit.kind !== 'player' ? propById(game, hit.id) : undefined;
+      if (mob) {
+        const mood = isHostile(mob) ? '（要咬人！）' : mob.kind === 'boar' ? '（不惹它就不理你）' : mob.kind === 'rabbit' ? '（胆小）' : '';
+        hud.hint(`${MOB_NAME[mob.kind]}${mood} · ${Math.max(0, Math.ceil(mob.hp))}/${MOBS[mob.kind].hp} — 左键：攻击`, mouse.x, mouse.y);
+      } else if (prop) {
         const verb = verbFor(game, prop);
         const what = verb === 'chop' || verb === 'mine' || verb === 'pick' || verb === 'gather' || verb === 'fuel' ? `左键：${actionHint(prop.kind, verb, prop.stage)}` : NOTE[verb as Note];
         const fuel = prop.kind === 'campfire' || prop.kind === 'firepit' ? ` · 还能烧 ${Math.ceil(prop.fuel ?? 0)} 秒` : '';
@@ -523,9 +632,11 @@ const frame = (now: number): void => {
   const face = clockFace(world.time);
   const held = game.inv.hand;
   const heldText = held ? ` · 手里：${ITEMS[held.item].name}${held.durability !== undefined && ITEMS[held.item].durability ? ` ${Math.ceil((held.durability / ITEMS[held.item].durability!) * 100)}%` : ''}` : '';
-  const doing = action ? ` · 正在${action.verb === 'place' ? '放置' : actionHint(propById(game, action.target)?.kind ?? 'tree', action.verb)}` : '';
+  const fighting = action?.verb === 'attack' ? mobById(game, action.target) : undefined;
+  const doing = action ? ` · 正在${action.verb === 'place' ? '放置' : fighting ? `攻击${MOB_NAME[fighting.kind as MobKind]}` : actionHint(propById(game, action.target)?.kind ?? 'tree', action.verb)}` : '';
+  const sky = falling(game.weather, 'rain') > 0.2 ? ' · 下雨' : falling(game.weather, 'snow') > 0.2 ? ' · 下雪' : '';
   const rate = stats.fps > 0 ? `${Math.round(stats.fps)} fps` : '…';
-  readout.textContent = `第${face.day}天 ${pad(face.hour)}:${pad(face.minute)} · ${PART[face.part]} · 小灯${heldText}${doing} · 分块 ${stats.visibleChunks}/${stats.builtChunks} · 几何 ${Math.round(stats.bootMs)}ms · ${rate}`;
+  readout.textContent = `第${face.day}天 ${pad(face.hour)}:${pad(face.minute)} · ${PART[face.part]} · ${game.season === 'frost' ? '霜季' : '暖季'}${sky} · 小灯${heldText}${doing} · 分块 ${stats.visibleChunks}/${stats.builtChunks} · 几何 ${Math.round(stats.bootMs)}ms · ${rate}`;
   button.textContent = `昼夜：${PART[face.part]}`;
   void selected;
   requestAnimationFrame(frame);

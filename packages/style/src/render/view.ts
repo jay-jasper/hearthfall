@@ -7,6 +7,7 @@ import { CELL_H, chunksAcross, groundMapFor, ISLAND_DIMS, type WorldDims } from 
 import { hash } from '@/core/rand';
 import { meshBounds, parseColor, type MeshData } from '@/gen/mesh';
 import { heroMatrices, heroParts, type HeroPose } from '@/island/hero';
+import { burrowMesh, creatureMatrix, creatureMesh, nestMesh, type CreatureKind } from '@/island/creatures';
 import type { Mat4 } from '@/core/mat4';
 import { benchMesh, berryBushMesh, broadleafMesh, clamMesh, dropMesh, firepitMesh, hearthMesh, heldToolMesh, pineMesh, potMesh, rockMesh, saplingMesh, stumpMesh, type HeldTool, type PotState } from '@/island/props';
 import { compose, scaling, translation } from '@/core/mat4';
@@ -52,7 +53,7 @@ export interface IslandStats {
 
 export interface IslandProp {
   id: number;
-  kind: 'tree' | 'rock' | 'grass' | 'berry' | 'campfire' | 'firepit' | 'bench' | 'stump' | 'pot' | 'clam' | 'drop';
+  kind: 'tree' | 'rock' | 'grass' | 'berry' | 'campfire' | 'firepit' | 'bench' | 'stump' | 'pot' | 'clam' | 'drop' | 'burrow' | 'nest';
   x: number;
   z: number;
   species?: 'broadleaf' | 'pine';
@@ -64,6 +65,24 @@ export interface IslandProp {
   lit?: boolean;
   /** 咕嘟锅: cold, cooking or a dish ready. */
   pot?: PotState;
+}
+
+/** M4: a creature to draw this frame. Ones not in the latest list are not drawn. */
+export interface IslandCreature {
+  id: number;
+  kind: CreatureKind;
+  x: number;
+  z: number;
+  yaw: number;
+  /** Walk or hop cycle, radians. */
+  phase: number;
+  moving: boolean;
+  /** 0–1 through a wind-up, or below 0. */
+  windup: number;
+  /** 0–1: just hit. */
+  flash: number;
+  /** 0–1: fading out after it falls. */
+  fade: number;
 }
 
 /** What the composite needs to paint survival (all 0 by day with nothing wrong). */
@@ -140,6 +159,8 @@ export interface IslandView {
   setSurvival(state: IslandSurvival): void;
   /** The tool in 小灯's right hand, or none. */
   setHeld(tool: HeldTool | null): void;
+  /** M4: the creatures near enough to see (the page culls; hidden ones are left out). */
+  setCreatures(list: readonly IslandCreature[]): void;
   setGhost(ghost: IslandGhost | null): void;
   cyclePart(): DayPart;
   drag(dx: number, dy: number): void;
@@ -536,6 +557,10 @@ export function createIslandView(canvas: HTMLCanvasElement, opts: IslandOptions 
         return clamMesh(prop.x, prop.z, gy, prop.id);
       case 'drop':
         return dropMesh(prop.x, prop.z, gy);
+      case 'burrow':
+        return burrowMesh(prop.x, prop.z, gy, prop.id);
+      case 'nest':
+        return nestMesh(prop.x, prop.z, gy, prop.id);
     }
   };
   const fades = (prop: IslandProp): boolean => prop.kind === 'tree' ? prop.stage !== 'sapling' : prop.kind === 'rock' || prop.kind === 'berry' || prop.kind === 'bench';
@@ -617,7 +642,7 @@ export function createIslandView(canvas: HTMLCanvasElement, opts: IslandOptions 
   }
   // Tools 小灯 can hold, each on its own slot that rides the right arm; the unused ones are hidden.
   const toolSlots = new Map<HeldTool, number>();
-  for (const tool of ['axe', 'pickaxe', 'torch'] as const) {
+  for (const tool of ['axe', 'pickaxe', 'torch', 'spear'] as const) {
     const slot = slots.alloc(true);
     toolSlots.set(tool, slot);
     slots.setVisible(slot, false);
@@ -641,6 +666,42 @@ export function createIslandView(canvas: HTMLCanvasElement, opts: IslandOptions 
   world.add(heroRim);
   heroPool.sync();
   heroRim.visible = true;
+
+  // M4 creatures: one pool, one slot each, the body built once per kind and copied in by id.
+  const creaturePool = new PoolMesh(surfaceMaterial, dummy, false);
+  world.add(creaturePool.mesh);
+  const creatureBodies = new Map<CreatureKind, MeshData>();
+  const creatureSlots = new Map<number, number>();
+  const setCreatures = (list: readonly IslandCreature[]): void => {
+    let changed = false;
+    const seen = new Set<number>();
+    for (const c of list) {
+      seen.add(c.id);
+      let slot = creatureSlots.get(c.id);
+      if (slot === undefined) {
+        slot = slots.alloc(true);
+        creatureSlots.set(c.id, slot);
+        let body = creatureBodies.get(c.kind);
+        if (!body) {
+          body = creatureMesh(c.kind);
+          creatureBodies.set(c.kind, body);
+        }
+        creaturePool.pool.put(`mob-${c.id}`, c.id, body, slot);
+        changed = true;
+      }
+      const y = renderHeightAt(heights, dims, c.x, c.z);
+      slots.setMatrix(slot, creatureMatrix({ ...c, y }));
+      slots.setParams(slot, 1, 0, Math.max(c.flash * 0.45, c.fade), 0);
+    }
+    for (const [id, slot] of creatureSlots) {
+      if (seen.has(id)) continue;
+      creaturePool.pool.remove(`mob-${id}`);
+      slots.release(slot);
+      creatureSlots.delete(id);
+      changed = true;
+    }
+    if (changed) creaturePool.sync();
+  };
 
   setLinear(surfaceUniforms.uInk.value, PALETTE.ink);
   setLinear(surfaceUniforms.uSand.value, PALETTE.sand);
@@ -824,6 +885,7 @@ export function createIslandView(canvas: HTMLCanvasElement, opts: IslandOptions 
     setHeld(tool) {
       held = tool;
     },
+    setCreatures,
     groundPoint(x, y) {
       if (!eyeNow || width < 1) return null;
       const hit = eyeRay(eyeNow, x, y, width, height);
@@ -1102,6 +1164,7 @@ export function createIslandView(canvas: HTMLCanvasElement, opts: IslandOptions 
       windTex.dispose();
       noiseTex.dispose();
       heroPool.dispose();
+      creaturePool.dispose();
       rimMaterial.dispose();
       surfaceMaterial.dispose();
       heightMaterial.dispose();
