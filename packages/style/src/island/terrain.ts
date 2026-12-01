@@ -309,6 +309,10 @@ interface CoastSample {
 
 const coastMasksCache = new WeakMap<Uint8Array, CoastMasks>();
 const coastBlurWeights = [1, 4, 1] as const;
+// The land field is blurred wider (5×5 binomial) than the beach: thin spits and sharp points of
+// land (the wedge between the river mouth and the sea) round off into soft headlands instead of
+// a long needle of sand, while a three-cell river still reads as open water. Render only.
+const landBlurWeights = [1, 4, 6, 4, 1] as const;
 
 function coastMasksFor(heights: Uint8Array, dims: WorldDims): CoastMasks {
   const fingerprint = heightFingerprint(heights);
@@ -331,18 +335,17 @@ function coastMasksFor(heights: Uint8Array, dims: WorldDims): CoastMasks {
     for (let x = 0; x < dims.sizeX; x++) {
       let landSum = 0;
       let beachSum = 0;
-      for (let dz = -1; dz <= 1; dz++) {
-        for (let dx = -1; dx <= 1; dx++) {
+      for (let dz = -2; dz <= 2; dz++) {
+        for (let dx = -2; dx <= 2; dx++) {
           const nx = x + dx, nz = z + dz;
           if (nx < 0 || nz < 0 || nx >= dims.sizeX || nz >= dims.sizeZ) continue;
-          const weight = coastBlurWeights[dx + 1]! * coastBlurWeights[dz + 1]!;
           const ni = nx + nz * dims.sizeX;
-          landSum += land[ni]! * weight;
-          beachSum += beach[ni]! * weight;
+          landSum += land[ni]! * landBlurWeights[dx + 2]! * landBlurWeights[dz + 2]!;
+          if (Math.abs(dx) <= 1 && Math.abs(dz) <= 1) beachSum += beach[ni]! * coastBlurWeights[dx + 1]! * coastBlurWeights[dz + 1]!;
         }
       }
       const i = x + z * dims.sizeX;
-      landBlur[i] = landSum / 36;
+      landBlur[i] = landSum / 256;
       beachBlur[i] = beachSum / 36;
     }
   }
