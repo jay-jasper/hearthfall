@@ -36,12 +36,14 @@ export const LOOK = defineStyle(
     /** Re-roll the wobble twice a second (line boil). 0 or 1. Off by default. */
     boil: 0,
     /** Pencil hatching in shade: strength, and stroke spacing in CSS pixels. */
-    hatch: 0.55,
+    // Scene pass: softened (was 0.55, pencil 1, paper 1) so the page sits with the clean, soft-lit
+    // 小灯 and creatures; the watercolour is kept as it was, so trees and rocks stay painted.
+    hatch: 0.32,
     hatchSpacing: 5.5,
     /** Pencil pattern marks (ticks, courses, shingles): overall strength. */
-    pencil: 1,
+    pencil: 0.7,
     /** Paper grain strength. */
-    paper: 1,
+    paper: 0.55,
     /** Watercolour: blooms, wet edges, colour runs and paper left white (0 off, 1 the storybook, 2 loose). */
     watercolor: 1,
     /** Grounding: the contact tone, cover shade and short cast shadow that sit pieces on the ground. 0 is off. */
