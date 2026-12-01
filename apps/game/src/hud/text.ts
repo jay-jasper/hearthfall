@@ -72,4 +72,4 @@ export function actionHint(kind: PropKind, verb: Verb, stage?: string): string {
   return VERB[verb];
 }
 
-export const HELP = 'WASD 走动 · 左键点东西采集/添柴 · 空格 对最近的东西动手 · 1–0 用快捷栏 · C 合成 · Esc 取消 · 右键拖动转镜头，滚轮远近';
+export const HELP = 'WASD 走动 · 左键点东西采集/添柴 · 空格 对最近的东西动手 · 1–0 用快捷栏（点食物就吃）· E 吃 · R 在火边烤 · C 合成 · Esc 取消 · 右键拖动转镜头，滚轮远近';
