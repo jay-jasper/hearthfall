@@ -35,6 +35,9 @@ const SOFT_HERO_INK = 65534;
 // Same soft painting, but the always-on player contour (RIM pass) skips it: hair locks, eyes and
 // cheeks are inner details, so only the head and hair cap trace the outline.
 export const SOFT_HERO_INNER_INK = 65533;
+// 小灯's hair, all of it: soft (no lines inside), its outline drawn lightly with a fuzz of strands
+// over it (the composite's hairId).
+const SOFT_HAIR_INK = 65531;
 const SPHERE: readonly (readonly [number, number])[] = [
   [0, -1], [0.52, -0.84], [0.88, -0.46], [1, 0], [0.88, 0.46], [0.52, 0.84], [0, 1],
 ];
@@ -83,7 +86,7 @@ const LOCK: readonly (readonly [number, number])[] = [[0, -0.1], [0.7, 0.02], [1
 function lock(b: MeshBuilder, root: readonly [number, number, number], dir: readonly [number, number, number], len: number, w: number, color: string): void {
   const alpha = Math.acos(Math.max(-1, Math.min(1, dir[1])));
   const beta = Math.atan2(-dir[2], dir[0]);
-  b.setColor(color).setPattern(PATTERN.hair).setInkId(SOFT_HERO_INNER_INK).setSway(0);
+  b.setColor(color).setPattern(PATTERN.hair).setInkId(SOFT_HAIR_INK).setSway(0);
   b.at(translation(root[0], root[1], root[2]), () => {
     b.rotateY(beta);
     b.rotateZ(-alpha);
@@ -186,8 +189,9 @@ export function heroParts(): HeroPart[] {
   // locks round its edge (fringe, over the ears, nape, crown) so the outline is shaggy and soft like
   // brushed hair, not a dome or a cluster of balls. Everything is smooth-shaded on the soft inner
   // ink id: no lines inside the hair; only the cap traces 小灯's outline.
-  const cap = { x: 0, y: 0.285, z: -0.047, rx: 0.218, ry: 0.19, rz: 0.18 };
-  ellipsoidFine(head, cap.x, cap.y, cap.z, cap.rx, cap.ry, cap.rz, HAIR, SOFT_HERO_INK, 30);
+  // (A little fuller than the head: the hair stands off it in a soft, round mass.)
+  const cap = { x: 0, y: 0.285, z: -0.05, rx: 0.236, ry: 0.198, rz: 0.196 };
+  ellipsoidFine(head, cap.x, cap.y, cap.z, cap.rx, cap.ry, cap.rz, HAIR, SOFT_HAIR_INK, 30);
   const jitter = (i: number, k: number): number => {
     const v = Math.sin(i * 12.9898 + k * 78.233) * 43758.5453;
     return v - Math.floor(v);
@@ -204,9 +208,9 @@ export function heroParts(): HeroPart[] {
     [2.55, 0.0, 0.09], [-0.9, 0.05, 0.095], [-2.25, 0.05, 0.095], [-1.57, -0.2, 0.1],
   ] as const;
   clumps.forEach(([az, h, r], i) => {
-    const [x, y, z] = onCap(az, h, 0.83);
+    const [x, y, z] = onCap(az, h, 0.86);
     const ry = Math.min(r * 0.82, 0.482 - y);
-    ellipsoidFine(head, x, y, z, r, ry, r * 0.92, i % 4 === 1 ? HAIR_LIGHT : HAIR, SOFT_HERO_INNER_INK, 20);
+    ellipsoidFine(head, x, y, z, r, ry, r * 0.92, i % 4 === 1 ? HAIR_LIGHT : HAIR, SOFT_HAIR_INK, 20);
   });
   // Pointed locks: [azimuth, height on cap, length, width, tilt from straight down (rad), colour].
   const locks: [number, number, number, number, number, string][] = [];
@@ -241,7 +245,7 @@ export function heroParts(): HeroPart[] {
     [-0.07, 0.455, 0.0, 0.055, 0.012, 0.022], [0.06, 0.452, 0.03, 0.045, 0.011, 0.02],
     [-0.1, 0.36, 0.125, 0.03, 0.016, 0.01], [0.04, 0.375, 0.14, 0.034, 0.015, 0.01],
   ] as const;
-  sheen.forEach((t) => ellipsoidFine(head, t[0], t[1], t[2], t[3], t[4], t[5], HAIR_SHEEN, SOFT_HERO_INNER_INK, 14));
+  sheen.forEach((t) => ellipsoidFine(head, t[0], t[1], t[2], t[3], t[4], t[5], HAIR_SHEEN, SOFT_HAIR_INK, 14));
 
   // Simple, gentle face: round dot eyes, soft blush, no brow or nose strokes.
   ellipsoid(head, -0.077, 0.15, 0.151, 0.018, 0.02, 0.016, EYE, PATTERN.none, SOFT_HERO_INNER_INK, 10);
@@ -253,7 +257,7 @@ export function heroParts(): HeroPart[] {
 
   // The signature warm lamp bead is round and visibly emissive, held by a little gold clip.
   ellipsoid(head, 0.143, 0.4, 0.058, 0.026, 0.014, 0.025, '#a98652', PATTERN.metal, 'clip', 10);
-  ellipsoid(head, 0.148, 0.425, 0.068, 0.049, 0.049, 0.046, BEAD, PATTERN.glow, 'bead', 14);
+  ellipsoid(head, 0.162, 0.43, 0.078, 0.049, 0.049, 0.046, BEAD, PATTERN.glow, 'bead', 14);
   ellipsoid(head, 0.134, 0.446, 0.094, 0.014, 0.012, 0.009, '#fff0aa', PATTERN.glow, 'bead-highlight', 8);
 
   const arm = (side: 'armL' | 'armR'): MeshData => {

@@ -443,17 +443,6 @@ void main(){
 #endif
   vec3 n = normalize(vN);
   int pat = int(vPat + 0.5);
-  if (pat == 30) {
-    // Hair: where a lock or the cap turns away from the eye its edge frays into fine strands, so the
-    // outline (the composite's depth edge, drawn round what is left) is fuzzy from any angle, and the
-    // locks' own rims melt into the hair behind them instead of reading as separate curls.
-    vec3 vd = normalize(uZOrigin - vW);
-    float graze = 1.0 - abs(dot(n, vd));
-    // strands: fine noise stretched along the hair's fall (world y), a few per centimetre
-    vec2 q = vec2(dot(vW.xz, vec2(0.8, 0.6)) * 260.0, vW.y * 70.0);
-    float strand = n2(q) * 0.65 + n2(q * 2.3 + 7.0) * 0.35;
-    if (graze > 0.4 + 0.55 * strand) discard;
-  }
   float s = toneOf(n);
   if (pat == 30) s = mix(0.76, 1.0, smoothstep(-0.45, 0.85, dot(n, uLight)));   // hair: a soft fall-off, no tone steps
   bool top = n.y > 0.9;
@@ -467,7 +456,7 @@ void main(){
   vec3 base = vCol;
   // Hair: each lock keeps only part of its own tone, so the head reads as one mass of hair with
   // light in it, not a heap of separate curls.
-  if (pat == 30) base = mix(base, vec3(0.2, 0.1, 0.05), 0.3);
+  if (pat == 30) base = mix(base, vec3(0.2, 0.1, 0.05), 0.42);
   float pen = 0.0;      // pencil mark, drawn toward the ink colour
   float glow = 0.0;     // self-lit amount, kept out of the night grade
   float hatchable = 1.0;

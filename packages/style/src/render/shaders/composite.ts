@@ -304,6 +304,12 @@ float bladeId(vec4 s){ return step(0.999, s.z) * (1.0 - step(0.5, abs(s.w * 255.
 float nearBlade(vec4 s0, vec4 sa, vec4 sb, vec4 sc, vec4 sd){
   return max(bladeId(s0), max(max(bladeId(sa), bladeId(sb)), max(bladeId(sc), bladeId(sd))));
 }
+// 65531: 小灯's hair. Its outline is drawn lightly: a soft fringe of strands (the fuzz, in main) lies
+// over it instead.
+float hairId(vec4 s){ return step(0.999, s.z) * (1.0 - step(0.5, abs(s.w * 255.0 - 251.0))); }
+float nearHair(vec4 s0, vec4 sa, vec4 sb, vec4 sc, vec4 sd){
+  return max(hairId(s0), max(max(hairId(sa), hairId(sb)), max(hairId(sc), hairId(sd))));
+}
 
 // px is the pen's half-width for silhouettes; seams and creases, the lines inside a shape, are
 // drawn with a finer one (uInner of it), so a close-up keeps a delicate interior and a firm outline.
@@ -357,7 +363,7 @@ float depthEdgeAt(vec2 uv, vec2 px){
   // a full outline on it reads as a dark scrap. Its own pixels skip the silhouette; the ground side
   // of the jump still draws a fine line round the clump.
   float blade = softInk(s0) * (1.0 - step(0.5, abs(s0.w * 255.0 - 253.0)));
-  return smoothstep(uDepthT, uDepthT * 2.0, jump) * drawn * WEIGHTS.x * (1.0 - allSoft) * (1.0 - 0.85 * blade) * (1.0 - nearPetal(s0, sa, sb, sc, sd)) * (1.0 - 0.6 * nearBlade(s0, sa, sb, sc, sd));
+  return smoothstep(uDepthT, uDepthT * 2.0, jump) * drawn * WEIGHTS.x * (1.0 - allSoft) * (1.0 - 0.85 * blade) * (1.0 - nearPetal(s0, sa, sb, sc, sd)) * (1.0 - 0.6 * nearBlade(s0, sa, sb, sc, sd)) * (1.0 - 0.6 * nearHair(s0, sa, sb, sc, sd));
 }
 
 // Four rotated sub-samples, a pixel's width apart: cheap anti-aliasing for the ink. With fewer (there
@@ -388,6 +394,8 @@ float viewZ(vec2 uv){
   return uNear + d * uDepthRange;
 #endif
 }
+// (The surface under a pixel, or the far plane for bare paper.)
+float zHereF(vec2 uv){ return viewZ(uv); }
 // The world point under a pixel, and the width of a CSS pixel there (world units).
 vec3 worldAt(vec2 uv, out float pxw){
   float d = texture(tDepth, uv).x;
@@ -407,6 +415,14 @@ float wOct(vec3 p, float f, float pxw, int ch){
   vec4 n = n3(p * f + 0.37 * f);
   float v = ch == 0 ? n.x : ch == 1 ? n.y : ch == 2 ? n.z : n.w;
   return (v - 0.5) * (1.0 - smoothstep(0.06, 0.25, f * pxw));
+}
+// The page's grade for a colour at a middling light (for colours read from neighbouring pixels).
+vec3 gradeFlat(vec3 c, float lit){
+  const vec3 L = vec3(0.299, 0.587, 0.114);
+  vec3 g = mix(vec3(dot(c, L)), c, uChroma);
+  g *= pow(max(dot(g, L), 1e-3), uContrast - 1.0);
+  g *= mix(uShadeTint, uTint, lit);
+  return mix(vec3(dot(g, L)), g, uSat) + uLift;
 }
 
 void main(){
@@ -705,6 +721,70 @@ void main(){
   // Seasons: a small light glowing is not swallowed by its own outline.
   if (uFestive > 0.0) dens *= 1.0 - glow * uFestive * 0.6;
   g = mix(g, uInk, clamp(e * 1.15, 0.0, 1.0) * dens);
+#ifndef INK_TEX
+  // 小灯's hair: a soft fringe of strands round its outline, half see-through, so the head reads as
+  // one fluffy mass from any side and its edge has no stair-steps. A cheap ring of taps first finds
+  // whether hair is near at all; only there are the strands worked out. Their length follows the
+  // hair's distance (a few centimetres of fuzz); each strand is a sector round the outline, picked by
+  // the hair's own normal there, so the fringe stays put on the head as it moves.
+  {
+    float hereHair = hairId(sid);
+    vec2 r5 = 5.0 * uPR / uOut;
+    float found = 0.0;
+    vec2 fuv = vUv;
+    for (int i = 0; i < 6; i++) {
+      float a = float(i) * 1.0472 + 0.3;
+      vec2 u = vUv + vec2(cos(a), sin(a)) * r5;
+      float h = hairId(texture(tId, u));
+      if (abs(h - hereHair) > 0.5) { found = 1.0; fuv = hereHair > 0.5 ? vUv : u; }
+    }
+    if (found > 0.5) {
+      float zh = viewZ(fuv);
+#ifdef PERSP
+      float upx = uFocal / max(zh, 1e-3);
+#else
+      float upx = uCss;
+#endif
+      float len = clamp(0.035 * upx, 2.0, 11.0);
+      vec2 step1 = len * uPR / uOut;
+      float cover = 0.0;
+      vec3 hc = vec3(0.0), oc = vec3(0.0);
+      float hw = 0.0, ow = 0.0;
+      vec2 nrm = vec2(0.0);
+      for (int i = 0; i < 8; i++) {
+        float a = float(i) * 0.7854 + 0.2;
+        vec2 d = vec2(cos(a), sin(a));
+        for (int k = 1; k <= 3; k++) {
+          vec2 u = vUv + d * step1 * (float(k) / 3.0);
+          vec4 st = texture(tId, u);
+          float h = hairId(st);
+          float w = 1.0 - (float(k) - 0.5) / 3.0;
+          if (hereHair < 0.5 && h > 0.5 && viewZ(u) < zHereF(vUv) - 0.06) {
+            cover = max(cover, w);
+            hc += texture(tColor, u).rgb; hw += 1.0;
+            nrm += st.xy - 0.5;
+          } else if (hereHair > 0.5 && h < 0.5 && viewZ(u) > zHereF(vUv) + 0.06) {
+            cover = max(cover, w);
+            oc += texture(tColor, u).rgb; ow += 1.0;
+            nrm += sid.xy - 0.5;
+          }
+        }
+      }
+      float ang = atan(nrm.y, nrm.x);
+      float strand = n2(vec2(ang * 34.0, 3.0)) * 0.55 + n2(vec2(ang * 87.0, 7.0)) * 0.45;
+      strand = smoothstep(0.3, 0.75, strand);
+      if (hereHair < 0.5 && hw > 0.0) {
+        // outside: strands of hair over what is behind, thinning toward their tips
+        float a = smoothstep(0.0, 0.4, cover - (1.0 - strand) * 0.85) * 0.9;
+        g = mix(g, gradeFlat(hc / hw, 0.35) * 0.94, a * (1.0 - glow));
+      } else if (hereHair > 0.5 && ow > 0.0) {
+        // inside, at the edge: the hair itself thins, letting the background through a little
+        float a = cover * (0.1 + 0.4 * (1.0 - strand));
+        g = mix(g, gradeFlat(oc / ow, 0.8), a * 0.3);
+      }
+    }
+  }
+#endif
 
   // Paper grain, after everything: per-pixel tooth, short fibres, soft mottling, the odd fleck.
   float speck = h1(floor(fc)) - 0.5;
