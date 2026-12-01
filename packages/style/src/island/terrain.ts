@@ -190,28 +190,48 @@ function triangle(
   for (const p of [a, b, c]) vert(e, p[0], p[1], p[2], n[0], n[1], n[2], color, pattern, ink, sway);
 }
 
-/** A tapered curved leaf, drawn as one gently curved strip; the surface material renders both sides. */
-function blade(e: Emit, x: number, y: number, z: number, height: number, width: number, angle: number, color: readonly [number, number, number], tip: readonly [number, number, number]): void {
-  const center = (t: number): [number, number, number] => [
-    x + Math.sin(angle) * (0.1 * t + 0.12 * t * t),
-    y + height * t,
-    z + Math.cos(angle) * (0.1 * t + 0.12 * t * t),
-  ];
-  const side = [Math.cos(angle), 0, -Math.sin(angle)] as const;
-  const normal = [Math.sin(angle) * 0.18, 0.98, Math.cos(angle) * 0.18] as const;
-  for (let step = 0; step < 3; step++) {
-    const t0 = step / 3;
-    const t1 = (step + 1) / 3;
-    const w0 = width * (1 - t0) * (0.75 + 0.25 * Math.sin(Math.PI * t0));
-    const w1 = width * (1 - t1) * (0.75 + 0.25 * Math.sin(Math.PI * t1));
+type Rgb = readonly [number, number, number];
+const mixC = (a: Rgb, b: Rgb, t: number): Rgb => [Math.round(a[0] + (b[0] - a[0]) * t), Math.round(a[1] + (b[1] - a[1]) * t), Math.round(a[2] + (b[2] - a[2]) * t)];
+
+interface BladeShape {
+  /** Strips along the blade: more for long, arching blades. */
+  steps: number;
+  /** Outward reach at the tip, as a fraction of the height. */
+  reach: number;
+  /** 0 straight, 1 the tip arches over and droops. */
+  droop: number;
+  /** Turn of the flat side along the blade (radians at the tip). */
+  twist: number;
+  /** Turn of the flat side at the root, so neighbouring blades show their faces at different angles. */
+  turn?: number;
+}
+
+/**
+ * A tapered leaf drawn as one curved strip: it leans out, arches over by `droop`, twists a little,
+ * and shades from a deep root through `color` to a light `tip`. Both sides render.
+ */
+function blade(e: Emit, x: number, y: number, z: number, height: number, width: number, angle: number, color: Rgb, tip: Rgb, shape: BladeShape = { steps: 3, reach: 0.4, droop: 0.2, twist: 0.2 }): void {
+  const root = mixC(color, [48, 92, 52], 0.55);
+  const ox = Math.sin(angle), oz = Math.cos(angle);
+  const center = (t: number): [number, number, number] => {
+    const out = height * shape.reach * (0.2 * t + 0.8 * t * t);
+    return [x + ox * out, y + height * (t - shape.droop * 0.6 * t * t * t), z + oz * out];
+  };
+  const shade = (t: number): Rgb => (t < 0.4 ? mixC(root, color, t / 0.4) : mixC(color, tip, (t - 0.4) / 0.6));
+  const normal = [ox * 0.3, 0.95, oz * 0.3] as const;
+  for (let step = 0; step < shape.steps; step++) {
+    const t0 = step / shape.steps;
+    const t1 = (step + 1) / shape.steps;
+    const w0 = width * Math.pow(1 - t0, 0.8) * (0.8 + 0.4 * Math.sin(Math.PI * t0));
+    const w1 = width * Math.pow(1 - t1, 0.8) * (0.8 + 0.4 * Math.sin(Math.PI * t1));
+    const s0 = angle + (shape.turn ?? 0) + shape.twist * t0, s1 = angle + (shape.turn ?? 0) + shape.twist * t1;
     const c0 = center(t0), c1 = center(t1);
-    const a: [number, number, number] = [c0[0] - side[0] * w0, c0[1], c0[2] - side[2] * w0];
-    const b: [number, number, number] = [c0[0] + side[0] * w0, c0[1], c0[2] + side[2] * w0];
-    const c: [number, number, number] = [c1[0] + side[0] * w1, c1[1], c1[2] + side[2] * w1];
-    const d: [number, number, number] = [c1[0] - side[0] * w1, c1[1], c1[2] - side[2] * w1];
-    const lower = color.map((v, i) => Math.round(v + (tip[i]! - v) * t0)) as unknown as readonly [number, number, number];
-    const upper = color.map((v, i) => Math.round(v + (tip[i]! - v) * t1)) as unknown as readonly [number, number, number];
-    quad(e, a, b, c, d, normal, color, PATTERN.none, SOFT_GRASS_INK, [t0 * 0.12, t0 * 0.12, t1, t1], [lower, lower, upper, upper]);
+    const a: [number, number, number] = [c0[0] - Math.cos(s0) * w0, c0[1], c0[2] + Math.sin(s0) * w0];
+    const b: [number, number, number] = [c0[0] + Math.cos(s0) * w0, c0[1], c0[2] - Math.sin(s0) * w0];
+    const c: [number, number, number] = [c1[0] + Math.cos(s1) * w1, c1[1], c1[2] - Math.sin(s1) * w1];
+    const d: [number, number, number] = [c1[0] - Math.cos(s1) * w1, c1[1], c1[2] + Math.sin(s1) * w1];
+    const lower = shade(t0), upper = shade(t1);
+    quad(e, a, b, c, d, normal, color, PATTERN.none, SOFT_GRASS_INK, [t0 * t0, t0 * t0, t1 * t1, t1 * t1], [lower, lower, upper, upper]);
   }
 }
 
@@ -240,34 +260,55 @@ function blossom(e: Emit, x: number, y: number, z: number, size: number): void {
   }
 }
 
+const GRASS_SHADES: readonly Rgb[] = [[92, 158, 72], [108, 172, 76], [124, 186, 82], [140, 196, 88]];
+const GRASS_TIPS: readonly Rgb[] = [[190, 220, 110], [212, 232, 124], [232, 240, 150]];
+const STRAW: Rgb = [196, 188, 118];
+const STRAW_TIP: Rgb = [236, 226, 170];
+
+/**
+ * A clump of grass. Three kinds, picked by the seed: low round clumps (half), tall arching clumps
+ * with a few dry straw blades (three in ten), and flowering clumps whose white flowers stand on
+ * stems above the leaves (one in five). Returns the top height for the chunk bounds.
+ */
 function tuft(e: Emit, x: number, y: number, z: number, seed: number, flowers = true): number {
-  const count = 16;
-  const shades: readonly (readonly [number, number, number])[] = [
-    [104, 170, 76], [120, 183, 79], [137, 196, 87], [151, 204, 91],
-  ];
-  const tips: readonly (readonly [number, number, number])[] = [
-    [194, 223, 108], [218, 235, 124], [237, 244, 146],
-  ];
+  const kind = hash(seed, 5) % 10;
+  const tall = kind >= 5 && kind < 8;
+  const flowering = flowers && kind >= 8;
+  const count = tall ? 30 : flowering ? 22 : 18;
   const fan = (hash(seed, 91) / 0x1_0000_0000) * Math.PI * 2;
+  const size = 0.85 + (hash(seed, 6) % 30) / 100;
   let top = y;
   for (let i = 0; i < count; i++) {
     const r = hash(seed, i, 31);
-    // A full clump: blades all the way round, the taller ones in the middle, leaning out.
-    const spread = (i / count) * Math.PI * 2 + (((r >>> 4) % 100) / 100 - 0.5) * 0.5;
+    const spread = (i / count) * Math.PI * 2 + (((r >>> 4) % 100) / 100 - 0.5) * 0.6;
     const angle = fan + spread;
     const inner = i % 3 === 0;
-    const height = (inner ? 0.55 : 0.38) + ((r >>> 8) % 170) / 1000;
-    const width = 0.06 + ((r >>> 18) % 32) / 1000;
-    const foot = inner ? 0.015 : 0.045;
-    blade(e, x + Math.sin(angle) * foot, y, z + Math.cos(angle) * foot, height, width, angle, shades[i % shades.length]!, tips[i % tips.length]!);
+    const jitterH = ((r >>> 8) % 170) / 1000;
+    const height = size * (tall ? (inner ? 0.95 : 0.62) + jitterH * 1.6 : flowering ? (inner ? 0.7 : 0.48) + jitterH * 1.2 : (inner ? 0.44 : 0.3) + jitterH * 0.8);
+    const width = (tall ? 0.017 : flowering ? 0.021 : 0.025) + ((r >>> 18) % 12) / 1000;
+    const foot = inner ? 0.02 : 0.07;
+    const straw = tall && i % 6 === 5;
+    const shape: BladeShape = tall
+      ? { steps: 5, reach: inner ? 0.45 : 1.0, droop: inner ? 0.5 : 1.15, twist: 0.5 }
+      : flowering
+        ? { steps: 4, reach: inner ? 0.4 : 0.9, droop: inner ? 0.4 : 0.9, twist: 0.35 }
+        : { steps: 3, reach: inner ? 0.4 : 0.85, droop: inner ? 0.3 : 0.7, twist: 0.25 };
+    shape.turn = (i % 2 === 0 ? 1 : -1) * (0.45 + ((r >>> 24) % 40) / 100);
+    blade(e, x + Math.sin(angle) * foot, y, z + Math.cos(angle) * foot, height, width, angle,
+      straw ? STRAW : GRASS_SHADES[(i + kind) % GRASS_SHADES.length]!, straw ? STRAW_TIP : GRASS_TIPS[i % GRASS_TIPS.length]!, shape);
     top = Math.max(top, y + height);
   }
-  // About a third of the clumps carry two or three little white flowers on short stems.
-  if (flowers && hash(seed, 77) % 3 === 0) {
-    const n = 2 + (hash(seed, 78) % 2);
+  if (flowering) {
+    const n = 3 + (hash(seed, 78) % 2);
     for (let k = 0; k < n; k++) {
       const a = fan + (k / n) * Math.PI * 2 + 0.4;
-      blossom(e, x + Math.sin(a) * 0.13, y + 0.4 + k * 0.05, z + Math.cos(a) * 0.13, 0.075);
+      const reach = 0.08 + (hash(seed, 79, k) % 6) / 100;
+      const h = size * (0.74 + (hash(seed, 80, k) % 20) / 100);
+      // A thin stem rising a little above the leaves, the flower facing up on top.
+      blade(e, x + Math.sin(a) * 0.02, y, z + Math.cos(a) * 0.02, h, 0.012, a, [96, 150, 70], [130, 176, 86], { steps: 3, reach: reach / h, droop: 0, twist: 0 });
+      const fx = x + Math.sin(a) * 0.02 + Math.sin(a) * reach, fz = z + Math.cos(a) * 0.02 + Math.cos(a) * reach;
+      blossom(e, fx, y + h, fz, 0.07 + (k % 2) * 0.012);
+      top = Math.max(top, y + h + 0.02);
     }
   }
   return top;
