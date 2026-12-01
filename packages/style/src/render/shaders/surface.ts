@@ -720,6 +720,29 @@ void main(){
         vec2 d1 = normalize(vec2(0.55, -1.0)), d2 = normalize(vec2(1.0, -0.4));
         float tuft = max(lineAA(length(f2 - d1 * clamp(dot(f2, d1), 0.0, 0.1)), 0.016), lineAA(length(f2 - d2 * clamp(dot(f2, d2), 0.0, 0.085)), 0.016)) * step(0.5, r2);
         grass = mix(grass, grass * vec3(0.54, 0.73, 0.5), max(m * fade(0.28), tuft * fade(0.5)));
+        // Far off the clumps thin out to a few dots, so the ground itself carries the field: short
+        // upright strokes (drawn along the screen's up, so they stand like blades from any heading),
+        // dark at the root and pale at the tip, in patches of sunny and deep green. It comes in as the
+        // near ticks fade, and is gone close up where the real clumps stand.
+        {
+          float farG = max(smoothstep(5.0, 13.0, length(vW - uZOrigin)), 1.0 - fade(0.9)) * (1.0 - sandy);
+          if (farG > 0.0) {
+            vec2 up = normalize(uCamUp.xz + vec2(1e-4));
+            vec2 ac = vec2(-up.y, up.x);
+            vec2 g2 = vec2(dot(vW.xz, ac), dot(vW.xz, up)) * vec2(5.0, 2.2);
+            vec2 gc = floor(g2), gf = fract(g2) - 0.5;
+            float gr = h1(gc + 31.0);
+            gf.x -= (h1(gc + 2.7) - 0.5) * 0.6;
+            float along = clamp(gf.y + 0.5, 0.0, 1.0);
+            float bladeM = (1.0 - smoothstep(0.08, 0.2, abs(gf.x + (gf.y + 0.5) * 0.25 * (gr - 0.5)))) * step(0.12, gr) * step(gf.y, 0.32);
+            float field = n2(vW.xz * 0.16 + 21.0) * 0.6 + n2(vW.xz * 0.5 + 4.0) * 0.4;
+            vec3 sunny = grass * vec3(1.1, 1.08, 0.86), deepG = grass * vec3(0.8, 0.9, 0.78);
+            vec3 fieldC = mix(deepG, sunny, smoothstep(0.3, 0.7, field));
+            grass = mix(grass, fieldC, 0.75 * farG);
+            vec3 stroke = mix(grass * vec3(0.6, 0.76, 0.56), grass * vec3(1.16, 1.13, 0.88), along);
+            grass = mix(grass, stroke, bladeM * 0.85 * farG);
+          }
+        }
         if (uSeasonOn > 0.5) grass = seasonGrass(grass);   // Seasons
         // flowers: rare specks of palette colour
         vec2 p3 = vW.xz * 2.3 + 1.7; vec2 c3 = floor(p3); vec2 f3 = fract(p3) - 0.5;

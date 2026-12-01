@@ -267,13 +267,13 @@ const STRAW_TIP: Rgb = [236, 226, 170];
 
 /**
  * A clump of grass. Three kinds, picked by the seed: low round clumps (half), tall arching clumps
- * with a few dry straw blades (three in ten), and flowering clumps whose white flowers stand on
- * stems above the leaves (one in five). Returns the top height for the chunk bounds.
+ * with a few dry straw blades (two in ten), and flowering clumps whose white flowers stand on
+ * stems above the leaves (three in ten: they are what a meadow is remembered by). Returns the top height for the chunk bounds.
  */
 function tuft(e: Emit, x: number, y: number, z: number, seed: number, flowers = true): number {
   const kind = hash(seed, 5) % 10;
-  const tall = kind >= 5 && kind < 8;
-  const flowering = flowers && kind >= 8;
+  const tall = kind >= 5 && kind < 7;
+  const flowering = flowers && kind >= 7;
   const count = tall ? 30 : flowering ? 22 : 18;
   const fan = (hash(seed, 91) / 0x1_0000_0000) * Math.PI * 2;
   const size = 0.85 + (hash(seed, 6) % 30) / 100;
@@ -299,7 +299,7 @@ function tuft(e: Emit, x: number, y: number, z: number, seed: number, flowers = 
     top = Math.max(top, y + height);
   }
   if (flowering) {
-    const n = 3 + (hash(seed, 78) % 2);
+    const n = 4 + (hash(seed, 78) % 2);
     for (let k = 0; k < n; k++) {
       const a = fan + (k / n) * Math.PI * 2 + 0.4;
       const reach = 0.08 + (hash(seed, 79, k) % 6) / 100;
@@ -307,7 +307,7 @@ function tuft(e: Emit, x: number, y: number, z: number, seed: number, flowers = 
       // A thin stem rising a little above the leaves, the flower facing up on top.
       blade(e, x + Math.sin(a) * 0.02, y, z + Math.cos(a) * 0.02, h, 0.012, a, [96, 150, 70], [130, 176, 86], { steps: 3, reach: reach / h, droop: 0, twist: 0 });
       const fx = x + Math.sin(a) * 0.02 + Math.sin(a) * reach, fz = z + Math.cos(a) * 0.02 + Math.cos(a) * reach;
-      blossom(e, fx, y + h, fz, 0.07 + (k % 2) * 0.012);
+      blossom(e, fx, y + h, fz, 0.085 + (k % 2) * 0.015);
       top = Math.max(top, y + h + 0.02);
     }
   }
