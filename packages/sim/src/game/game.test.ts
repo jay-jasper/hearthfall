@@ -221,7 +221,7 @@ describe('crafting and fire', () => {
     addItem(game.inv, 'campfire', 1);
     addItem(game.inv, 'log', 10);
     const at = spotNear(game, 'campfire');
-    const id = run(game, { type: 'place', slot: slotOf(game, 'campfire'), x: at.x, z: at.z }).find((e) => e.type === 'added')!;
+    const id = run(game, { type: 'place', slot: slotOf(game, 'campfire'), x: at.x, z: at.z }).find((e) => e.type === 'added' && propById(game, e.id)?.kind === 'campfire')!;
     const fire = id.type === 'added' ? propById(game, id.id)! : undefined!;
     expect(Math.abs(fire.fuel! - FIRE.campfire.start)).toBeLessThan(0.2);
     stepGame(game, { dir: null }, Math.round((FIRE.campfire.start + 1) / TICK));

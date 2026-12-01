@@ -483,14 +483,14 @@ function tick(game: Game, dir: WorldDir | null, events: GameEvent[]): void {
   // its generation hash.
   if (world.time === 0) {
     tide(game, 0);
-    populate(game);
+    populate(game, events);
   }
   const day = Math.floor(world.time / DAY_SECONDS);
   const partBefore = partOf(world.time);
   world.time += TICK;
   const today = Math.floor(world.time / DAY_SECONDS);
   if (today > day) tide(game, day + 1);
-  if (partBefore !== 'dusk' && partOf(world.time) === 'dusk') duskSpawn(game, today);
+  if (partBefore !== 'dusk' && partOf(world.time) === 'dusk') duskSpawn(game, today, events);
   const season = seasonOf(today);
   if (season !== game.season) {
     game.season = season;

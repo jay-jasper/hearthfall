@@ -99,6 +99,8 @@ export interface IslandClimate {
   /** Settled snow and wet ground, 0–1. */
   cover: number;
   wet: number;
+  /** Autumn leaves drifting down, 0–1 (a light sprinkle at most). */
+  leaves?: number;
 }
 
 /** What the composite needs to paint survival (all 0 by day with nothing wrong). */
@@ -1190,6 +1192,7 @@ export function createIslandView(canvas: HTMLCanvasElement, opts: IslandOptions 
         frame: { target: [focus.x, focus.y, focus.z], right: eye.right, up: eye.up, forward: eye.forward, eye: eye.eye, halfW: 10, halfH: 6 } as CameraFrame,
         rain: climate.rain,
         snow: climate.snow,
+        leaves: climate.leaves ?? 0,
         wind: { dirX: 0.55, dirZ: 0.25, strength: 0.35 + 0.4 * climate.snow },
         grade,
         night: survival.night,

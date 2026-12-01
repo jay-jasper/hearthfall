@@ -65,6 +65,15 @@ describe('creatures: homes, spawning, and the state machine', () => {
     expect([...ids].sort((a, b) => a - b)).toEqual(ids);
   });
 
+  test('every home is announced as added, so the page draws it', () => {
+    const game = createGame(SEED);
+    const events = step(game, 1);
+    const homes = game.world.props.filter((p) => p.kind === 'nest' || p.kind === 'burrow');
+    expect(homes.length).toBeGreaterThan(0);
+    const added = new Set(events.flatMap((e) => (e.type === 'added' ? [e.id] : [])));
+    for (const h of homes) expect(added.has(h.id)).toBe(true);
+  });
+
   test('same seed, same inputs: the same creatures in the same places a day later', () => {
     const a = createGame(SEED);
     const b = createGame(SEED);

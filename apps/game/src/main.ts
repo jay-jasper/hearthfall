@@ -56,7 +56,7 @@ declare global {
       teleport(x: number, z: number, yaw?: number): void;
       props(): { id: number; kind: string; x: number; z: number }[];
       /** Dev only: creatures, and putting one somewhere (screenshots of a fight). */
-      mobs(): { id: number; kind: string; x: number; z: number; state: string; hp: number; hidden: boolean }[];
+      mobs(): { id: number; kind: string; x: number; y: number; z: number; state: string; hp: number; hidden: boolean; cool: number }[];
       placeMob(id: number, x: number, z: number, angry?: number): void;
       setTime(t: number): void;
       setTemp(t: number): void;
@@ -172,7 +172,10 @@ if (import.meta.env.DEV) {
       if (yaw !== undefined) world.player.yaw = yaw;
     },
     props: () => world.props.map((p) => ({ id: p.id, kind: p.kind, x: p.x, z: p.z })),
-    mobs: () => game.mobs.map((m) => ({ id: m.id, kind: m.kind, x: m.x, z: m.z, state: m.state, hp: m.hp, hidden: m.hidden })),
+    mobs: () => game.mobs.map((m) => {
+      const col = columnAt(world, m.x, m.z);
+      return { id: m.id, kind: m.kind, x: m.x, y: (col >= 0 ? world.height[col]! : 1) * CELL_H, z: m.z, state: m.state, hp: m.hp, hidden: m.hidden, cool: m.cool };
+    }),
     placeMob: (id, x, z, angry) => {
       const m = mobById(game, id);
       if (!m) return;
@@ -363,7 +366,8 @@ canvas.addEventListener('pointerdown', (event) => {
     const ray = view.ray(at.x, at.y);
     selected = ray ? pickWorld(world, ray) : null;
     const mob = ray ? pickMob(game, ray) : null;
-    if (mob && (!selected || mob.t <= selected.t + 0.3)) send({ type: 'attack', id: mob.id });
+    // 小灯 herself never shields a creature from the click (they often stand right against her).
+    if (mob && (!selected || selected.kind === 'player' || mob.t <= selected.t + 0.3)) send({ type: 'attack', id: mob.id });
     else if (selected && selected.kind !== 'player') send({ type: 'interact', id: selected.id });
     return;
   }
@@ -536,7 +540,9 @@ const climateOf = (): Parameters<typeof view.setClimate>[0] => {
   const sinceFrost = world.time - FROST_DAY * DAY_SECONDS - 15;
   const t = Math.min(1, Math.max(0, sinceFrost / 120));
   const rain = falling(game.weather, 'rain');
-  return { year, rain, snow: falling(game.weather, 'snow'), cover: 0.9 * t * t * (3 - 2 * t), wet: rain * 0.8 };
+  // A few leaves drift down while the trees turn (days 5–6), and through the first frost morning.
+  const leaves = 0.07 * Math.min(1, Math.max(0, (days - 4.3) * 2)) * Math.min(1, Math.max(0, (FROST_DAY + 0.3 - days) * 4));
+  return { year, rain, snow: falling(game.weather, 'snow'), cover: 0.9 * t * t * (3 - 2 * t), wet: rain * 0.8, leaves };
 };
 
 /** Camera yaw (degrees) the view is swinging to, so a worked prop is not between it and 小灯. */
@@ -658,7 +664,7 @@ const frame = (now: number): void => {
       const ray = view.ray(mouse.x, mouse.y);
       const hit = ray ? pickWorld(world, ray) : null;
       const mobHit = ray ? pickMob(game, ray) : null;
-      const mob = mobHit && (!hit || mobHit.t <= hit.t + 0.3) ? mobById(game, mobHit.id) : undefined;
+      const mob = mobHit && (!hit || hit.kind === 'player' || mobHit.t <= hit.t + 0.3) ? mobById(game, mobHit.id) : undefined;
       const prop = !mob && hit && hit.kind !== 'player' ? propById(game, hit.id) : undefined;
       if (mob) {
         const mood = isHostile(mob) ? '（要咬人！）' : mob.kind === 'boar' ? '（不惹它就不理你）' : mob.kind === 'rabbit' ? '（胆小）' : '';

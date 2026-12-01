@@ -130,12 +130,17 @@ export function burrowMesh(x: number, z: number, groundY: number, id = 0): MeshD
   b.at(translation(x, groundY, z), () => {
     b.setSway(0);
     b.rotateY(u(id, 'burrow') * Math.PI * 2);
-    for (let i = 0; i < 7; i++) {
-      const a = (i / 7) * Math.PI * 2;
-      const r = 0.2 + u(id, i, 'clod') * 0.04;
-      blob(b, Math.cos(a) * r, 0.02, Math.sin(a) * r, 0.09 + u(id, i, 's') * 0.03, 0.05, 0.08, { color: i % 2 ? '#9a7d5c' : '#8b6f50', pattern: PATTERN.dirt, ink: 'burrow-earth', segments: 9 });
+    // A low mound of turned earth, heaped higher behind the hole, a few clods and pebbles round it.
+    blob(b, 0, 0.0, -0.08, 0.42, 0.13, 0.36, { color: '#9a7d5c', pattern: PATTERN.dirt, ink: 'burrow-mound', segments: 14 });
+    for (let i = 0; i < 9; i++) {
+      const a = (i / 9) * Math.PI * 2;
+      const r = 0.36 + u(id, i, 'clod') * 0.08;
+      blob(b, Math.cos(a) * r, 0.03, Math.sin(a) * r - 0.04, 0.08 + u(id, i, 's') * 0.04, 0.06, 0.07, { color: i % 2 ? '#a3866a' : '#8b6f50', pattern: PATTERN.dirt, ink: 'burrow-earth', segments: 9 });
     }
-    blob(b, 0, 0.012, 0, 0.14, 0.02, 0.11, { color: '#2f2620', pattern: PATTERN.none, ink: 'burrow-hole', segments: 12 });
+    b.at(translation(0, 0.07, 0.1), () => {
+      b.rotateX(-0.5);
+      blob(b, 0, 0, 0, 0.15, 0.11, 0.05, { color: '#2a211c', pattern: PATTERN.none, ink: 'burrow-hole', segments: 12 });
+    });
   });
   return b.build();
 }

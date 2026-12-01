@@ -27,6 +27,8 @@ export interface PrecipInput {
   frame: CameraFrame;
   rain: number;
   snow: number;
+  /** Hearthfall: autumn leaves drifting down (drawn with the snow's flakes, in leaf colours). */
+  leaves?: number;
   /** The wind where the camera looks: direction and strength. */
   wind: { dirX: number; dirZ: number; strength: number };
   grade: Grade;
@@ -75,6 +77,8 @@ const rgb = (hex: string): [number, number, number] => {
   const [r, g, b] = parseColor(hex);
   return [r / 255, g / 255, b / 255];
 };
+/** Hearthfall: the colour of a falling autumn leaf (linear-ish, before the grade). */
+const LEAF: [number, number, number] = [0.86, 0.47, 0.18];
 
 export function createPrecip(shared: PrecipTargets, phone: boolean, pixelRatio: number): Precip {
   const maxTiles = phone ? MAX_TILES_PHONE : MAX_TILES;
@@ -191,7 +195,8 @@ export function createPrecip(shared: PrecipTargets, phone: boolean, pixelRatio: 
       const graded = (c: readonly number[]): [number, number, number] => [c[0]! * rw + lr, c[1]! * gw + lg, c[2]! * bw + lb];
       const ink = rgb(PALETTE.ink), paper = rgb(PALETTE.white);
       let any = false;
-      for (const [kind, amount] of [['rain', input.rain], ['snow', input.snow]] as const) {
+      const leafy = (input.leaves ?? 0) > input.snow;
+      for (const [kind, amount] of [['rain', input.rain], ['snow', Math.max(input.snow, input.leaves ?? 0)]] as const) {
         const p = kind === 'rain' ? rain : snow;
         const on = amount > 0.01;
         p.mesh.visible = on;
@@ -226,7 +231,7 @@ export function createPrecip(shared: PrecipTargets, phone: boolean, pixelRatio: 
         const streak = ink.map((c, i) => c * 0.55 + [0.42, 0.48, 0.62][i]! * 0.45);
         const pale = [0.82, 0.86, 0.98];
         u.uRainCol.value.set(...graded(streak.map((c, i) => c + (pale[i]! / Math.max(0.2, tint[i]!) - c) * input.night)));
-        u.uFlakeCol.value.set(...graded(paper.map((c) => Math.min(1.25, c / Math.max(0.35, 1 - 0.55 * input.night)))));
+        u.uFlakeCol.value.set(...graded(leafy ? LEAF : paper.map((c) => Math.min(1.25, c / Math.max(0.35, 1 - 0.55 * input.night)))));
         u.uRimCol.value.set(...graded(ink.map((c, i) => c + ([0.5, 0.55, 0.7][i]! - c) * 0.35)));
         p.mesh.geometry.setDrawRange(0, Math.min(slots, n) * 6);
       }

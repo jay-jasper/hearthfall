@@ -150,18 +150,20 @@ function findSpot(game: Game, biomes: readonly number[], away: number, salt: str
   return null;
 }
 
-function addHome(game: Game, kind: 'burrow' | 'nest', at: { x: number; z: number }): number {
+function addHome(game: Game, kind: 'burrow' | 'nest', at: { x: number; z: number }, events?: GameEvent[]): number {
   const id = game.nextId++;
   game.world.props.push({ id, kind, x: at.x, z: at.z, radius: kind === 'nest' ? 0.5 : 0 });
+  // The page draws props as they are added, so a home must announce itself like any other.
+  events?.push({ type: 'added', id });
   return id;
 }
 
 /** Day one: burrows on the grass, boar herds a little further out, 丝团巢 in the woods. */
-export function populate(game: Game): void {
+export function populate(game: Game, events?: GameEvent[]): void {
   for (let b = 0; b < SPAWN.burrows; b++) {
     const at = findSpot(game, [BIOME.grass], 8, `burrow${b}`);
     if (!at) continue;
-    const id = addHome(game, 'burrow', at);
+    const id = addHome(game, 'burrow', at, events);
     for (let r = 0; r < SPAWN.perBurrow; r++) spawnMob(game, 'rabbit', at.x + (r ? 0.6 : -0.6), at.z + 0.4, id);
   }
   for (let h = 0; h < SPAWN.herds; h++) {
@@ -170,13 +172,13 @@ export function populate(game: Game): void {
     game.herds.push(at);
     for (let r = 0; r < SPAWN.perHerd; r++) spawnMob(game, 'boar', at.x + r * 0.9, at.z, -1).hx = at.x;
   }
-  for (let n = 0; n < SPAWN.nests; n++) addNest(game, n);
+  for (let n = 0; n < SPAWN.nests; n++) addNest(game, n, events);
 }
 
-function addNest(game: Game, n: number): void {
+function addNest(game: Game, n: number, events?: GameEvent[]): void {
   const at = findSpot(game, [BIOME.wood], 20, `nest${n}`) ?? findSpot(game, [BIOME.grass, BIOME.rock], 20, `nest${n}b`);
   if (!at) return;
-  const id = addHome(game, 'nest', at);
+  const id = addHome(game, 'nest', at, events);
   for (let c = 0; c < 2 && game.mobs.length < COMBAT.cap; c++) hideIn(spawnMob(game, 'crawler', at.x, at.z, id));
 }
 
@@ -189,9 +191,9 @@ function hideIn(m: Mob): void {
 }
 
 /** Each dusk: nests and burrows top themselves up, more as the days go by; a new nest every third day. */
-export function duskSpawn(game: Game, day: number): void {
+export function duskSpawn(game: Game, day: number, events?: GameEvent[]): void {
   const nests = game.world.props.filter((p) => p.kind === 'nest');
-  if (day >= 3 && day % 3 === 0 && nests.length < SPAWN.maxNests && game.mobs.length < COMBAT.cap) addNest(game, 100 + day);
+  if (day >= 3 && day % 3 === 0 && nests.length < SPAWN.maxNests && game.mobs.length < COMBAT.cap) addNest(game, 100 + day, events);
   for (const p of game.world.props) {
     if (p.kind !== 'nest' && p.kind !== 'burrow') continue;
     const want = p.kind === 'nest' ? SPAWN.perNest(day) : SPAWN.perBurrow;
