@@ -8,8 +8,9 @@ import type { EyePose } from './api';
 
 /** Vertical field of view. Narrower than littlecity's 62° fly lens, to keep the drawing from stretching. */
 export const FOLLOW_FOV = 40;
-/** Depression below the horizon, degrees. The horizon stays out of frame at the narrow fov. */
-export const PITCH_MIN = 35;
+/** Depression below the horizon, degrees. Below about 20° (half the fov) a strip of sky and the
+ * horizon come into frame: the dusk sky and its haze are meant to be seen from a low orbit. */
+export const PITCH_MIN = 14;
 export const PITCH_MAX = 60;
 /** Distance from the look-at point, world units. */
 export const DIST_MIN = 2.6;

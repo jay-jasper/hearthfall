@@ -375,7 +375,11 @@ export function createIslandView(canvas: HTMLCanvasElement, opts: IslandOptions 
 
   const screen = fullscreen();
   const skyScene = new THREE.Scene();
-  skyScene.add(new THREE.Mesh(screen, skyMaterial));
+  const skyQuad = new THREE.Mesh(screen, skyMaterial);
+  // A clip-space quad: its bounds sit at the world origin, far from the follow camera, so frustum
+  // culling silently dropped the whole sky (the page above the horizon was bare cleared paper).
+  skyQuad.frustumCulled = false;
+  skyScene.add(skyQuad);
   const shadeScene = new THREE.Scene();
   shadeScene.add(new THREE.Mesh(screen, shadeMaterial));
   const postScene = new THREE.Scene();
@@ -759,7 +763,7 @@ export function createIslandView(canvas: HTMLCanvasElement, opts: IslandOptions 
         paper[2] * grade.tint[2] + grade.lift[2],
       );
 
-      cu.uHaze.value.w = timeSignal.part === 'dusk' ? 0.42 : timeSignal.part === 'dawn' ? 0.18 : 0;
+      cu.uHaze.value.w = timeSignal.part === 'dusk' ? 0.55 : timeSignal.part === 'dawn' ? 0.22 : 0;
 
       if (!grounded) paintGround();
       for (const d of draws) d.mesh.mesh.visible = chosen.has(d.sphere.id);
@@ -849,7 +853,8 @@ function createFireEffects(scene: THREE.Scene, fire: THREE.Vector3, seed: number
     fragmentShader: flameFragment,
     uniforms: { uTime: { value: 0 }, uGlow: { value: 0 } },
     transparent: true,
-    blending: THREE.AdditiveBlending,
+    // Painted over, not added: on the bright dusk ground an additive flame burnt out to yellow-white.
+    blending: THREE.NormalBlending,
     side: THREE.DoubleSide,
     depthTest: false,
     depthWrite: false,

@@ -23,7 +23,9 @@ void main(){
   float haze = exp(-r * 3.2) * (1.0 - smoothstep(0.72, 1.0, r));
   float pool = exp(-r * 7.5) * 0.22;
   vec3 color = mix(vec3(1.0, 0.2, 0.025), vec3(1.0, 0.68, 0.24), exp(-r * 8.0));
-  float a = haze * (0.06 + 0.19 * uGlow) + pool * uGlow;
+  // Squared like the fire light: a faint warmth at dusk, the full pool of light at night.
+  float g2 = uGlow * uGlow;
+  float a = haze * (0.03 + 0.22 * g2) + pool * g2;
   oColor = vec4(color, a);
 }
 `;
@@ -63,7 +65,7 @@ void main(){
   float a = max(coverage, halo);
   color += vec3(1.0, 0.28, 0.035) * halo;
   color *= 1.0 + uGlow * 0.28;
-  oColor = vec4(color / max(a, 0.001), a);
+  oColor = vec4(min(color / max(a, 0.001), vec3(1.0)), a);
 }
 `;
 

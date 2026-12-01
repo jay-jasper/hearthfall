@@ -22,7 +22,7 @@ import {
 import { chunkAt, chunksAcross } from '@/core/dims';
 
 describe('follow camera', () => {
-  test('drag yaws freely and clamps the depression to 35–60°', () => {
+  test('drag yaws freely and clamps the depression to 14–60°', () => {
     const start = createFollow([80, 1, 80], { yaw: 0, pitch: 48, distance: 12 });
     const turned = dragFollow(start, 100, 0);
     expect(turned.yaw).toBeCloseTo(-25);

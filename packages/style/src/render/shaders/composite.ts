@@ -106,9 +106,14 @@ void main(){
   float sky = 1.0 - smoothstep(0.0, reach, max(dir.y, 0.0));
   col = mix(col, uSeaWash, sky * 0.32 * step(0.0, dir.y));
   if (dir.y >= 0.0) {
-    float up = smoothstep(0.0, 0.42, dir.y);
-    vec3 peach = mix(vec3(1.0, 0.65, 0.49), vec3(0.72, 0.53, 0.64), up);
-    float haze = 0.92 - 0.42 * smoothstep(0.28, 0.68, dir.y);
+    // From the low follow orbit only the first few degrees show: warm gold-peach at the horizon,
+    // rose, then a dusty lilac higher up, with a few soft brushed cloud bands.
+    float up = smoothstep(0.03, 0.12, dir.y);
+    vec3 peach = mix(vec3(1.0, 0.9, 0.76), vec3(0.99, 0.79, 0.74), smoothstep(0.0, 0.05, dir.y));
+    peach = mix(peach, vec3(0.88, 0.78, 0.85), up);
+    float band = n2(vec2(az * 2.2, dir.y * 30.0)) * smoothstep(0.012, 0.035, dir.y) * (1.0 - smoothstep(0.09, 0.16, dir.y));
+    peach = mix(peach, vec3(1.0, 0.93, 0.87), smoothstep(0.5, 0.75, band) * 0.6);
+    float haze = 0.97 - 0.42 * smoothstep(0.28, 0.68, dir.y);
     col = mix(col, peach, uDusk * haze);
   }
   if (dir.y < 0.0) {
@@ -121,8 +126,8 @@ void main(){
     float wash = (0.55 + 0.45 * fadeAway) * fadeAway * smoothstep(0.0, 0.004, -dir.y);
     wash *= 0.92 + 0.16 * n2(hit * 0.05);
     col = mix(col, uSeaWash, clamp(wash, 0.0, 1.0) * 0.9);
-    float horizonHaze = (1.0 - smoothstep(0.004, 0.055, -dir.y)) * fadeAway * uDusk * 0.32;
-    col = mix(col, vec3(0.94, 0.63, 0.58), horizonHaze);
+    float horizonHaze = (1.0 - smoothstep(0.004, 0.14, -dir.y)) * uDusk * 0.75;
+    col = mix(col, vec3(1.0, 0.86, 0.76), horizonHaze);
     // A few long swells in pencil, lying on the water, thinning out with the wash.
     float w = hit.y * 0.35 + 0.6 * n2(hit * 0.04);
     float fw = max(fwidth(w), 1e-4);
@@ -547,9 +552,12 @@ void main(){
     g = mix(g, uFogCol, smoothstep(uPaperFar.x, uPaperFar.y, zFar) * drawnFar);
     // Dusk: a peach haze gathers toward the horizon (the far drawing and the top of the page).
     if (uHaze.w > 0.0) {
-      float far = smoothstep(uPaperFar.x * 0.35, uPaperFar.y, zFar) * drawnFar + (1.0 - drawnFar);
+      // The far drawing (the sea toward the horizon) thickens into the haze, so it meets the sky's
+      // own warm horizon instead of ending on a line; the sky keeps most of its gradient.
+      float far = smoothstep(uPaperFar.x * 0.25, uPaperFar.y * 0.92, zFar);
       float high = smoothstep(0.35, 1.0, vUv.y);
-      g = mix(g, uHaze.rgb, uHaze.w * clamp(max(far, high * 0.8), 0.0, 1.0));
+      float w = drawnFar > 0.5 ? clamp(max(far * 1.7, high * 0.6), 0.0, 1.0) : 0.18;
+      g = mix(g, uHaze.rgb, uHaze.w * w);
     }
   }
 #endif
