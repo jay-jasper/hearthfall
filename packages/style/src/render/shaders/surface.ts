@@ -417,6 +417,38 @@ float band(float d, float w){ float fw = fwidth(d) * 1.2; return 1.0 - smoothste
 float fade(float period){ return clamp((period * PX - 2.5) / 4.0, 0.0, 1.0); }
 float fadeAt(float period){ return fade(period); }
 
+// ── Per-pixel relief (the art pass). A height field painted on a surface, in world units, tilts the
+//    normal by its slope, worked out by finite differences in the surface's own plane (no tangents,
+//    no textures). The stepped tone still comes from the mesh's own round normal: the relief only
+//    modulates the light within a step, so a boulder stays one round painted shape with pits in it.
+// Two planes: upright faces (along a fixed horizontal axis and up) and level ones (x and z), blended
+// by how level the face is.
+const mat2 ROT_A = mat2(0.8, -0.6, 0.6, 0.8);
+float stoneH(vec2 q, float side){
+  // beds: soft ridges, uneven, wandering, broken off here and there (upright faces only)
+  float bedC = q.y * 5.2 + (n2(vec2(q.x * 0.55, 3.0)) - 0.5) * 1.8 + q.x * 0.15;
+  float keep = smoothstep(0.3, 0.65, n2(vec2(q.x * 1.3, q.y * 1.1 + 4.0)));
+  float strata = (0.5 + 0.5 * cos(bedC * 6.2831853)) * 0.013 * keep * side;
+  // pits: soft hollows of two sizes, the lattice turned away from the axes
+  float a = n2(ROT_A * q * 6.5 + 11.0), b = n2(q * 13.0 - 3.0);
+  float pit = smoothstep(0.45, 0.85, a) * 0.024 + smoothstep(0.5, 0.9, b) * 0.008;
+  return strata - pit + n2(ROT_A * q * 23.0) * 0.003;
+}
+// The relief's normal, and how deep in a hollow this point is (0–1).
+vec3 stoneRelief(vec3 n, float k, out float hollow){
+  const vec3 U = vec3(0.8048, 0.0, 0.5935);
+  float up = smoothstep(0.55, 0.9, abs(n.y));
+  vec2 qs = vec2(dot(vW, U), vW.y), qt = vW.xz;
+  const float e = 0.012;
+  float hs = stoneH(qs, 1.0), ht = stoneH(qt, 0.0);
+  vec3 gs = (stoneH(qs + vec2(e, 0.0), 1.0) - hs) / e * U + (stoneH(qs + vec2(0.0, e), 1.0) - hs) / e * vec3(0.0, 1.0, 0.0);
+  vec3 gt = (stoneH(qt + vec2(e, 0.0), 0.0) - ht) / e * vec3(1.0, 0.0, 0.0) + (stoneH(qt + vec2(0.0, e), 0.0) - ht) / e * vec3(0.0, 0.0, 1.0);
+  vec3 g = mix(gs, gt, up);
+  g -= dot(g, n) * n;                                    // only the part lying in the surface tilts it
+  hollow = clamp(-mix(hs, ht, up) / 0.024, 0.0, 1.0);
+  return normalize(n - g * k);
+}
+
 // The stepped tone for a normal: 1 lit, down to 0.66 facing away.
 float toneOf(vec3 n){
   float d = dot(n, uLight);
@@ -943,6 +975,18 @@ void main(){
       // Stone's shadow is a warm grey: undo shade()'s violet drift (and a little more), which on a
       // grey is the whole of its colour and goes lilac under any rose grade.
       rc *= mix(vec3(1.0), vec3(1.1, 1.087, 0.9), clamp((1.0 - s) * 3.0, 0.0, 1.0));
+      // Relief: the light catches the beds' ridges and the hollows' far rims; the hollows hold a little
+      // cool pigment. Fades out where its marks would be under a few pixels.
+      {
+        float hollow;
+        float near_ = fade(0.1);
+        if (near_ > 0.0) {
+          vec3 nb = stoneRelief(n, 1.0, hollow);
+          float dl = dot(nb, uLight) - dot(n, uLight);
+          rc *= 1.0 + clamp(dl, -0.4, 0.4) * 0.8 * near_;
+          rc = mix(rc, rc * vec3(0.85, 0.87, 0.93), smoothstep(0.2, 0.9, hollow) * 0.4 * near_);
+        }
+      }
       col = rc;
       pen = penR;
       if (side && vEdge < 1.5) {
