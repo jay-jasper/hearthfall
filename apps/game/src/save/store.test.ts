@@ -147,4 +147,24 @@ describe('M6 save → refresh → continue (apps/game store)', () => {
     expect(await store.peekSlot()).toBeNull();
     expect(await store.readSave()).toBeNull();
   });
+
+  test('no IndexedDB (Safari on a file:// page, private windows): the save goes to localStorage', async () => {
+    vi.stubGlobal('indexedDB', { open: () => { throw new Error('no IndexedDB here'); } });
+    const ls = new Map<string, string>();
+    vi.stubGlobal('localStorage', {
+      getItem: (k: string) => ls.get(k) ?? null,
+      setItem: (k: string, v: string) => void ls.set(k, v),
+      removeItem: (k: string) => void ls.delete(k),
+    });
+    const game = settledGame();
+    const text = saveGame(game);
+    const store = await import('./store');
+    expect(await store.peekSlot()).toBeNull();
+    expect(await store.writeSave(text)).toBeLessThan(text.length);
+    expect(ls.has('hearthfall:slot')).toBe(true);
+    expect(await store.peekSlot()).toEqual({ day: 3 });
+    expect((await store.readSave())?.text).toBe(text);
+    await store.clearSaves();
+    expect(await store.readSave()).toBeNull();
+  });
 });
