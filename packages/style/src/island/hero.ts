@@ -45,7 +45,10 @@ const SOFT_HERO_INK = 65534;
 // Same soft painting, but the always-on player contour (RIM pass) skips it: eyes, cheeks, mouth.
 export const SOFT_HERO_INNER_INK = 65533;
 
-/** Joint positions in the bind pose (feet on y = 0). */
+/** The built figure is scaled by this when posed (heroMatrices): about 1.1 tall to the top of her hair. */
+export const HERO_SCALE = 1.08;
+
+/** Joint positions in the bind pose (feet on y = 0), before HERO_SCALE. */
 export const HERO_JOINTS: Record<HeroJoint, readonly [number, number, number]> = {
   body: [0, 0, 0],
   head: [0, 0.575, 0],
@@ -459,7 +462,8 @@ export function heroMatrices(pose: HeroPose): Record<HeroJoint, Mat4> {
   const time = pose.time ?? pose.phase / 2;
   const blink = heroBlink(time);
   const eyeY = SK.y - 0.03 + J.head[1];
-  const root = compose(translation(pose.x, pose.y, pose.z), rotationY(pose.yaw));
+  // The whole figure is built a little small and scaled up here, so she stands about 1.1 tall.
+  const root = compose(translation(pose.x, pose.y, pose.z), rotationY(pose.yaw), scaling(HERO_SCALE));
   const eyesOn = (head: Mat4): Mat4 => compose(head, translation(0, eyeY - J.head[1], 0.2), scaling(1, 1 - 0.9 * blink, 1), translation(0, -(eyeY - J.head[1]), -0.2));
   if (pose.act && !pose.moving) {
     const w = workPose(pose.act, Math.min(1, Math.max(0, pose.actT ?? 0)));
