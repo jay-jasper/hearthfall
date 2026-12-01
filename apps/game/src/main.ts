@@ -22,6 +22,8 @@ import {
   createGame,
   keysToStick,
   lights,
+  loadGame,
+  saveGame,
   occludingProps,
   partMiddle,
   partOf,
@@ -45,6 +47,7 @@ import {
 import { CELL_H, DRAG_THRESHOLD_PX, createIslandView, type HeldTool, type HeroAct, type IslandCameraSettings, type IslandCreature, type IslandProp } from '@hearthfall/style';
 import { createHud } from './hud/hud';
 import { showOver, showStart } from './hud/screens';
+import { clearSaves, peekSlot, readSave, writeSave } from './save/store';
 import { createVitals } from './hud/vitals';
 import { HELP, MOB_NAME, NAME, NOTE, actionHint } from './hud/text';
 
@@ -158,8 +161,68 @@ const use = (slot: number): void => {
 
 const hud = createHud(overlay, send, use);
 const vitalsHud = createVitals(overlay);
-if (new URLSearchParams(location.search).has('play')) start();
-else showStart(overlay, start);
+
+// ---- M5: saving. One slot (and a backup) in IndexedDB; autosaved each dawn and when the page goes
+// away; K saves now, L goes back to the last save; the start card offers to continue.
+let saving: Promise<unknown> = Promise.resolve();
+const save = (why: 'auto' | 'key' | 'exit'): void => {
+  if (!started || game.over) return;
+  const text = saveGame(game);
+  saving = saving.then(() => writeSave(text)).then(
+    (bytes) => {
+      if (why === 'key') hud.toast(`已存档 · 第${Math.floor(world.time / DAY_SECONDS) + 1}天 · ${Math.max(1, Math.round((bytes as number) / 1024))} KB`, 'gain');
+    },
+    () => {
+      if (why !== 'exit') hud.toast('存档失败（浏览器不让写本地存储）');
+    },
+  );
+};
+/** Puts a loaded game in place of the running one, and redraws only the props that differ. */
+const adopt = (loaded: typeof game): void => {
+  const before = new Map(world.props.map((p) => [p.id, JSON.stringify(toIsland(p))]));
+  const { world: next, ...rest } = loaded;
+  Object.assign(game, rest);
+  world.props = next.props;
+  world.player = next.player;
+  world.time = next.time;
+  for (const p of world.props) {
+    const was = before.get(p.id);
+    before.delete(p.id);
+    const now = toIsland(p);
+    if (was !== JSON.stringify(now)) view.setProp(now);
+  }
+  for (const id of before.keys()) view.removeProp(id);
+  pending = [];
+  placing = null;
+  aim = null;
+  acc = 0;
+  mobSeen.clear();
+  flashAt.clear();
+  dying.length = 0;
+  lastPart = partOf(world.time);
+};
+const resume = async (): Promise<boolean> => {
+  const found = await readSave().catch(() => null);
+  const r = found ? loadGame(found.text) : null;
+  if (!found || !r || !r.ok || r.game.world.seed !== world.seed) {
+    hud.toast(found ? '存档读不出来，从头开始' : '没有存档');
+    return false;
+  }
+  adopt(r.game);
+  started = true;
+  hud.toast(`${found.from === 'backup' ? '存档坏了，用了备份 · ' : ''}继续第${Math.floor(world.time / DAY_SECONDS) + 1}天`, 'gain');
+  return true;
+};
+let lastPart: DayPart = partOf(world.time);
+window.addEventListener('pagehide', () => save('exit'));
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') save('exit');
+});
+
+const query = new URLSearchParams(location.search);
+if (query.has('continue')) void resume().then((ok) => ok || start());
+else if (query.has('play')) start();
+else void peekSlot().then((slot) => showStart(overlay, start, slot && { day: slot.day, onContinue: () => void resume().then((ok) => ok || start()) }));
 
 if (import.meta.env.DEV) {
   window.__hf = {
@@ -334,6 +397,10 @@ window.addEventListener('keydown', (event) => {
     eatSomething();
   } else if (event.code === 'KeyR') {
     roastSomething();
+  } else if (event.code === 'KeyK') {
+    save('key');
+  } else if (event.code === 'KeyL') {
+    if (started) void saving.then(resume);
   } else if (event.code === 'KeyZ') {
     // M5: lie down on the bedroll (or get up).
     send({ type: 'sleep' });
@@ -575,6 +642,11 @@ const frame = (now: number): void => {
   handle(stepGame(game, { dir, commands }, stepped.ticks));
   // M5: asleep, the night runs SLEEP.speed times faster, one tick at a time so she wakes on the tick.
   for (let k = stepped.ticks * (SLEEP.speed - 1); k > 0 && game.sleep; k--) handle(stepGame(game, { dir: null }, 1));
+  const part = partOf(world.time);
+  if (part !== lastPart) {
+    lastPart = part;
+    if (part === 'dawn') save('auto');
+  }
   const walked = Math.hypot(world.player.x - before.x, world.player.z - before.z);
   gait += walked * 4.6;
   const moving = walked > 1e-4;
@@ -661,7 +733,10 @@ const frame = (now: number): void => {
   });
   view.setClimate(climateOf());
   vitalsHud.update(game);
-  if (game.over) showOver(overlay, Math.floor(world.time / DAY_SECONDS) + 1);
+  if (game.over && !document.getElementById('over')) {
+    void clearSaves();
+    showOver(overlay, Math.floor(world.time / DAY_SECONDS) + 1);
+  }
   view.setPhase(((world.time % DAY_SECONDS) + DAY_SECONDS) % DAY_SECONDS / DAY_SECONDS);
 
   // Placement preview, or a hint for what is under the mouse.

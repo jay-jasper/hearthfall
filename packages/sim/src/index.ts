@@ -51,3 +51,5 @@ export { COMBAT, MOBS, SPAWN, hostileNear, isHostile, mobById, nearestMob, pickM
 export type { Mob, MobDef, MobKind, MobState } from './game/creatures';
 export { FROST_DAY, TEMP, WEATHER, falling, seasonOf, skyAt, spellOf, targetTemp } from './game/climate';
 export type { Season, Weather, WeatherKind } from './game/climate';
+export { MIGRATIONS, SAVE_KIND, SAVE_VERSION, fnv1a, loadGame, peekSave, saveGame, verifySave } from './save/save';
+export type { LoadFailure, LoadResult, Migration, SaveBody, SaveEnvelope } from './save/save';
