@@ -21,6 +21,9 @@ declare global {
     __hf?: {
       setCamera(pose: IslandCameraSettings): void;
       setDayPart(part: DayPart): void;
+      /** Dev screenshots only: put 小灯 somewhere (never used by the game loop or replays). */
+      teleport(x: number, z: number, yaw?: number): void;
+      props(): { kind: string; x: number; z: number }[];
     };
   }
 }
@@ -51,6 +54,12 @@ if (import.meta.env.DEV) {
     setDayPart: (part) => {
       world.time = partMiddle(Math.floor(world.time / DAY_SECONDS), part);
     },
+    teleport: (x, z, yaw) => {
+      world.player.x = x;
+      world.player.z = z;
+      if (yaw !== undefined) world.player.yaw = yaw;
+    },
+    props: () => world.props.map((p) => ({ kind: p.kind, x: p.x, z: p.z })),
   };
 }
 
