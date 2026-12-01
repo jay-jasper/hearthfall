@@ -1,10 +1,14 @@
 // 小灯. A rounded, fully code-drawn chibi figure with joint-local parts for the slot animator.
-// The materials and proportions are original to Hearthfall; no texture or source art is used.
+// Look: a round, clean, toy-like children's-book figure — a big round head on a small soft body
+// (about 2.4 heads tall), thin legs and short arms with round hands, big shining eyes, a small
+// mouth and nose and rosy cheeks, hair sculpted as a few big smooth masses (not strands), soft
+// cloth clothes. Shapes, colours and proportions are original to Hearthfall; no texture or source
+// art is used.
 
-import { compose, rotationX, rotationY, translation, type Mat4 } from '@/core/mat4';
+import { compose, rotationX, rotationY, rotationZ, scaling, translation, type Mat4 } from '@/core/mat4';
 import { MeshBuilder, PATTERN, type MeshData } from '@/gen/mesh';
 
-export type HeroJoint = 'body' | 'head' | 'armL' | 'armR' | 'legL' | 'legR';
+export type HeroJoint = 'body' | 'head' | 'eyes' | 'armL' | 'armR' | 'legL' | 'legR';
 
 export interface HeroPart {
   name: HeroJoint;
@@ -12,46 +16,68 @@ export interface HeroPart {
   joint: readonly [number, number, number];
 }
 
-const SKIN = '#f2c9a6';
-const TUNIC = '#f4ecdc';
-const VEST = '#d77b42';
-const VEST_LIGHT = '#e69652';
-const HAIR = '#6f4b33';
-const EYE = '#241c18';
-const CHEEK = '#e89988';
-const SHORTS = '#66765e';
-const SHOE = '#79583e';
-const SHOE_DARK = '#5c4433';
+/** What she can wear in the body slot that shows on her. */
+export type HeroWorn = 'armor' | 'scarf' | 'strawhat' | 'basket';
+
+const SKIN = '#f6d2b4';
+const SKIN_SHADE = '#efb79a';
+const TOP = '#ee8a4c'; //     her soft orange smock (the old vest's colour)
+const TOP_TRIM = '#fbefd9';
+const SHORTS = '#5f7d68';
+const SOCK = '#fff7ea';
+const SHOE = '#8a5a3c';
+const SHOE_SOLE = '#6b4430';
+const HAIR = '#6e4630';
+const HAIR_DARK = '#4f3122';
+const HAIR_LIGHT = '#a7714a';
+const EYE = '#2a1c17';
+const EYE_LOW = '#5a3626';
+const MOUTH = '#8a3f35';
+const CHEEK = '#f5a29a';
 const BEAD = '#ffd76e';
-const SATCHEL = '#a8946c';
-const SATCHEL_FLAP = '#b9a57b';
-const STRAP = '#7a5a3e';
-const BRASS = '#c9a45e';
-const SOCK = '#efe6d2';
-// The composite reserves this raw id for soft face and hair surfaces without inner ink lines.
+const SATCHEL = '#b49c6e';
+const SATCHEL_FLAP = '#c6ae80';
+const STRAP = '#8a6444';
+const BRASS = '#d2ae66';
+
+// The composite reserves this raw id for soft surfaces without inner ink lines (face, hair).
 const SOFT_HERO_INK = 65534;
-// Same soft painting, but the always-on player contour (RIM pass) skips it: hair locks, eyes and
-// cheeks are inner details, so only the head and hair cap trace the outline.
+// Same soft painting, but the always-on player contour (RIM pass) skips it: eyes, cheeks, mouth.
 export const SOFT_HERO_INNER_INK = 65533;
-// 小灯's hair, all of it: soft (no lines inside), its outline drawn lightly with a fuzz of strands
-// over it (the composite's hairId).
-const SOFT_HAIR_INK = 65531;
-const SPHERE: readonly (readonly [number, number])[] = [
-  [0, -1], [0.52, -0.84], [0.88, -0.46], [1, 0], [0.88, 0.46], [0.52, 0.84], [0, 1],
-];
+
+/** Joint positions in the bind pose (feet on y = 0). */
+export const HERO_JOINTS: Record<HeroJoint, readonly [number, number, number]> = {
+  body: [0, 0, 0],
+  head: [0, 0.575, 0],
+  eyes: [0, 0.575, 0],
+  armL: [-0.118, 0.5, 0],
+  armR: [0.118, 0.5, 0],
+  legL: [-0.06, 0.205, 0],
+  legR: [0.06, 0.205, 0],
+};
+
+// The skull, head-local: centre and radii. The face sits on it, the hair shell round it.
+const SK = { x: 0, y: 0.215, z: 0.008, rx: 0.232, ry: 0.205, rz: 0.212 } as const;
+
+type V3 = [number, number, number];
+type RGB = [number, number, number];
+const sub = (a: V3, b: V3): V3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const add = (a: V3, b: V3): V3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+const dot3 = (a: V3, b: V3): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const cross3 = (a: V3, b: V3): V3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const norm3 = (a: V3): V3 => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
+const hex = (h: string): RGB => [0, 1, 2].map((k) => Number.parseInt(h.slice(1 + k * 2, 3 + k * 2), 16)) as RGB;
+const mixRGB = (a: RGB, b: RGB, t: number): RGB => [0, 1, 2].map((k) => Math.round(a[k]! + (b[k]! - a[k]!) * Math.min(1, Math.max(0, t)))) as RGB;
+const smooth = (e0: number, e1: number, x: number): number => { const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0))); return t * t * (3 - 2 * t); };
+
+const SPHERE: readonly (readonly [number, number])[] = Array.from({ length: 11 }, (_, i) => {
+  const t = -Math.PI / 2 + (i / 10) * Math.PI;
+  return [Math.abs(Math.cos(t)) < 1e-9 ? 0 : Math.cos(t), Math.sin(t)] as const;
+});
 
 function ellipsoid(
-  b: MeshBuilder,
-  x: number,
-  y: number,
-  z: number,
-  rx: number,
-  ry: number,
-  rz: number,
-  color: string,
-  pattern: number,
-  ink: string | number,
-  segments = 14,
+  b: MeshBuilder, x: number, y: number, z: number, rx: number, ry: number, rz: number,
+  color: string, pattern: number, ink: string | number, segments = 16,
 ): void {
   b.setColor(color).setPattern(pattern);
   if (typeof ink === 'number') b.setInkId(ink);
@@ -63,317 +89,310 @@ function ellipsoid(
   });
 }
 
-// A rounder profile than SPHERE, for parts seen up close (hair): no visible facets after shading.
-const SPHERE_FINE: readonly (readonly [number, number])[] = Array.from({ length: 13 }, (_, i) => {
-  const t = -Math.PI / 2 + (i / 12) * Math.PI;
-  return [Math.abs(Math.cos(t)) < 1e-9 ? 0 : Math.cos(t), Math.sin(t)] as const;
-});
-
-function ellipsoidFine(b: MeshBuilder, x: number, y: number, z: number, rx: number, ry: number, rz: number, color: string, ink: number, segments = 20): void {
-  b.setColor(color).setPattern(PATTERN.hair).setInkId(ink).setSway(0);
-  b.at(translation(x, y, z), () => {
-    b.scale(rx, ry, rz);
-    b.lathe(SPHERE_FINE, { segments, smooth: true });
+/** A surface of revolution with an oval cross-section (`zs` squashes it front to back). */
+function lathe(b: MeshBuilder, profile: readonly (readonly [number, number])[], color: string, pattern: number, ink: string | number, zs = 1, segments = 22, z = 0): void {
+  b.setColor(color).setPattern(pattern);
+  if (typeof ink === 'number') b.setInkId(ink);
+  else b.setInk(ink);
+  b.setSway(0);
+  b.at(translation(0, 0, z), () => {
+    b.scale(1, 1, zs);
+    b.lathe(profile, { segments, smooth: true });
   });
 }
 
-type V3 = [number, number, number];
-const sub = (a: V3, b: V3): V3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
-const add = (a: V3, b: V3): V3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
-const mul = (a: V3, k: number): V3 => [a[0] * k, a[1] * k, a[2] * k];
-const dot3 = (a: V3, b: V3): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-const cross3 = (a: V3, b: V3): V3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-const norm3 = (a: V3): V3 => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
-const mixHex = (a: string, b: string, t: number): [number, number, number] => {
-  const p = (h: string, k: number): number => Number.parseInt(h.slice(1 + k * 2, 3 + k * 2), 16);
-  return [0, 1, 2].map((k) => Math.round(p(a, k) + (p(b, k) - p(a, k)) * t)) as [number, number, number];
+/**
+ * A sculpted shell round a centre: a sphere of radii `r`, each direction (azimuth from +z toward
+ * +x, elevation) pushed out by `scale(az, el)` and painted `color(az, el, normal)`. Smooth normals
+ * come from the shell itself, so bulges and grooves shade as one soft mass.
+ */
+function sculpt(
+  b: MeshBuilder, c: V3, r: V3, nAz: number, nEl: number,
+  scale: (az: number, el: number) => number,
+  color: (az: number, el: number, n: V3) => RGB,
+): void {
+  const P: V3[][] = [];
+  for (let i = 0; i <= nEl; i++) {
+    const el = -Math.PI / 2 + (Math.PI * i) / nEl;
+    const row: V3[] = [];
+    for (let j = 0; j < nAz; j++) {
+      const az = -Math.PI + (2 * Math.PI * j) / nAz;
+      const k = scale(az, el);
+      row.push([c[0] + r[0] * Math.sin(az) * Math.cos(el) * k, c[1] + r[1] * Math.sin(el) * k, c[2] + r[2] * Math.cos(az) * Math.cos(el) * k]);
+    }
+    P.push(row);
+  }
+  const N: V3[][] = P.map((row, i) => row.map((p, j) => {
+    if (i === 0 || i === nEl) return norm3(sub(p, c));
+    const du = sub(row[(j + 1) % nAz]!, row[(j - 1 + nAz) % nAz]!);
+    const dv = sub(P[i + 1]![j]!, P[i - 1]![j]!);
+    let n = norm3(cross3(du, dv));
+    if (dot3(n, sub(p, c)) < 0) n = [-n[0], -n[1], -n[2]];
+    return n;
+  }));
+  const C: RGB[][] = P.map((row, i) => row.map((_, j) => color(-Math.PI + (2 * Math.PI * j) / nAz, -Math.PI / 2 + (Math.PI * i) / nEl, N[i]![j]!)));
+  const face = (a: [number, number], bb: [number, number], cc: [number, number]): void => {
+    const pa = P[a[0]]![a[1]]!, pb = P[bb[0]]![bb[1]]!, pc = P[cc[0]]![cc[1]]!;
+    const fn = cross3(sub(pb, pa), sub(pc, pa));
+    if (Math.hypot(fn[0], fn[1], fn[2]) < 1e-12) return;
+    const na = N[a[0]]![a[1]]!, nb = N[bb[0]]![bb[1]]!, nc = N[cc[0]]![cc[1]]!;
+    const opts = (x: [number, number][]) => ({ colors: x.map(([i, j]) => C[i]![j]!), normals: x.map(([i, j]) => N[i]![j]!) });
+    if (dot3(fn, add(add(na, nb), nc)) >= 0) b.tri(pa, pb, pc, opts([a, bb, cc]));
+    else b.tri(pa, pc, pb, opts([a, cc, bb]));
+  };
+  for (let i = 0; i < nEl; i++) {
+    for (let j = 0; j < nAz; j++) {
+      const j1 = (j + 1) % nAz;
+      face([i, j], [i + 1, j], [i + 1, j1]);
+      face([i, j], [i + 1, j1], [i, j1]);
+    }
+  }
+}
+
+/** A point on the skull (head-local) for face height y and offset x, lifted `out` along its normal. */
+function onSkull(x: number, y: number, out = 0): { p: V3; n: V3 } {
+  const u = x / SK.rx, v = (y - SK.y) / SK.ry;
+  const z = SK.z + SK.rz * Math.sqrt(Math.max(0, 1 - u * u - v * v));
+  const n = norm3([x / (SK.rx * SK.rx), (y - SK.y) / (SK.ry * SK.ry), (z - SK.z) / (SK.rz * SK.rz)]);
+  return { p: [x + n[0] * out, y + n[1] * out, z + n[2] * out], n };
+}
+
+/** Draw `fn` in a frame sitting on the skull at (x, y), facing out along the surface. */
+function onFace(b: MeshBuilder, x: number, y: number, out: number, fn: () => void): void {
+  const { p, n } = onSkull(x, y, out);
+  b.at(translation(p[0], p[1], p[2]), () => {
+    b.rotateY(Math.atan2(n[0], n[2]));
+    b.rotateX(-Math.asin(Math.max(-1, Math.min(1, n[1]))));
+    fn();
+  });
+}
+
+// ── hair ────────────────────────────────────────────────────────────────
+// One sculpted shell round the skull. Where it is hair the shell stands off the head in a few big
+// smooth masses; elsewhere (the face, under the hairline) it dives inside the skull, so its edge
+// is a clean bevel: a side-swept fringe of three broad, rounded bangs, a lock in front of each ear,
+// and a full rounded back down to the nape.
+const BANGS = [-0.52, -0.06, 0.4] as const;
+const gauss = (x: number, w: number): number => Math.exp(-(x / w) * (x / w));
+function hairline(az: number): number {
+  const a = Math.abs(az);
+  let tips = 0;
+  for (const c of BANGS) tips = Math.max(tips, gauss(az - c, 0.17));
+  const front = 0.36 - 0.16 * tips;
+  const side = -0.02 - 0.34 * gauss(a - 1.2, 0.19);
+  const back = -0.5 - 0.09 * Math.pow(Math.abs(Math.cos(az * 2.5)), 0.7);
+  return front + (side - front) * smooth(0.55, 1.05, a) + (back - side) * smooth(1.45, 2.0, a);
+}
+function hairShell(az: number, el: number): number {
+  // Distance from the hairline measured across it (not just up), so its steep runs at the temples
+  // are as soft a bevel as the level runs over the brow.
+  const hl = hairline(az);
+  const slope = (hairline(az + 0.01) - hairline(az - 0.01)) / 0.02 / Math.max(0.3, Math.cos(el));
+  const m = smooth(-0.055, 0.055, (el - hl) / Math.sqrt(1 + slope * slope));
+  let lift = 1.075 + 0.035 * smooth(0.2, 1.2, el);
+  // Big soft masses: the crown, a swell over each side, the round back, each bang a little fuller.
+  const lobe = (a0: number, e0: number, amp: number, w: number): number => {
+    const d = Math.acos(Math.max(-1, Math.min(1, Math.cos(el) * Math.cos(e0) * Math.cos(az - a0) + Math.sin(el) * Math.sin(e0))));
+    return amp * gauss(d, w);
+  };
+  // (three big locks down the back, so it is not one bowl from behind)
+  for (const c of [Math.PI - 0.62, Math.PI, -Math.PI + 0.62]) lift += lobe(c, -0.05, 0.028, 0.32);
+  lift += lobe(0.35, 1.0, 0.03, 0.55) + lobe(-1.35, 0.25, 0.035, 0.5) + lobe(1.4, 0.3, 0.028, 0.5) + lobe(Math.PI, 0.15, 0.03, 0.7);
+  for (const c of BANGS) lift += lobe(c, 0.4, 0.035, 0.22);
+  // The ends at the sides and back flick out a little: a soft rounded curl-under, not a cut edge.
+  lift += 0.045 * (1 - smooth(hl, hl + 0.3, el)) * smooth(0.6, 1.3, Math.abs(az));
+  // The parting: a soft groove from the brow back over the crown, left of centre.
+  lift -= 0.022 * gauss(az + 0.3, 0.07) * smooth(0.45, 0.85, el) * (1 - smooth(1.25, 1.5, el));
+  // Between the bangs a shallow crease, so each reads as its own sculpted lock.
+  if (Math.abs(az) < 0.8) for (let k = 0; k < BANGS.length - 1; k++) lift -= 0.03 * gauss(az - (BANGS[k]! + BANGS[k + 1]!) / 2, 0.06) * (1 - smooth(0.45, 0.85, el));
+  // and soft creases between those locks, fading out toward the crown
+  if (Math.abs(az) > 2.0) for (const c of [Math.PI - 0.31, -Math.PI + 0.31]) lift -= 0.022 * gauss(az - c, 0.07) * (1 - smooth(0.25, 0.75, el));
+  return 0.9 + (lift - 0.9) * m;
+}
+const HAIR_RGB = hex(HAIR), HAIR_DARK_RGB = hex(HAIR_DARK), HAIR_LIGHT_RGB = hex(HAIR_LIGHT);
+function hairColor(az: number, el: number, n: V3): RGB {
+  const hl = hairline(az);
+  // Darker toward the ends and underneath, a soft band of sheen round the upper head.
+  const ends = 1 - smooth(hl, hl + 0.22, el);
+  const under = smooth(0.1, -0.6, n[1]);
+  const band = smooth(0.42, 0.66, el) * (1 - smooth(0.78, 1.02, el)) * (0.55 + 0.45 * Math.max(0, n[2] * 0.7 + n[0] * 0.3));
+  let c = mixRGB(HAIR_RGB, HAIR_DARK_RGB, Math.max(ends * 0.7, under * 0.6));
+  c = mixRGB(c, HAIR_LIGHT_RGB, band * 0.75);
+  return c;
+}
+
+/** A point on the outside of the hair (head-local), for things clipped into it. */
+function onHair(az: number, el: number, out = 1): V3 {
+  const k = hairShell(az, el) * out;
+  return [SK.x + SK.rx * Math.sin(az) * Math.cos(el) * k, SK.y + SK.ry * Math.sin(el) * k, SK.z + SK.rz * Math.cos(az) * Math.cos(el) * k];
+}
+
+// ── the parts ───────────────────────────────────────────────────────────
+// The smock, as (radius, height) up the body: a soft A-line from the hem to the shoulders.
+const SMOCK: readonly (readonly [number, number])[] = [
+  [0, 0.168], [0.118, 0.17], [0.142, 0.186], [0.146, 0.215], [0.138, 0.28], [0.126, 0.36], [0.114, 0.44], [0.1, 0.5], [0.08, 0.545], [0.05, 0.575], [0, 0.582],
+];
+const SMOCK_Z = 0.86;
+const smockR = (y: number): number => {
+  for (let i = 1; i < SMOCK.length; i++) {
+    const [r0, y0] = SMOCK[i - 1]!, [r1, y1] = SMOCK[i]!;
+    if (y >= y0 && y <= y1) return r0 + ((r1 - r0) * (y - y0)) / Math.max(1e-6, y1 - y0);
+  }
+  return 0;
 };
 
-/**
- * A lock of curly hair: a flattened, tapering ribbon swept along `path` (points from the root to the
- * tip, lying over the head), `w` wide at its fullest. Its colour runs dark at the root, light along
- * the middle of its back where the light catches it, and dark again at the tip, so neighbouring locks
- * read apart by tone alone (the soft hair id draws no lines between them). `out` is the head's
- * outward direction at each point, which the ribbon's flat side faces.
- */
-function curlLock(b: MeshBuilder, path: readonly V3[], out: readonly V3[], w: number, dark: string, light: string): void {
-  const n = path.length, sides = 7;
-  b.setPattern(PATTERN.hair).setInkId(SOFT_HAIR_INK).setSway(0);
-  const rings: { p: V3; n: V3; c: [number, number, number] }[][] = [];
-  for (let k = 0; k < n; k++) {
-    const s = k / (n - 1);
-    const t = norm3(sub(path[Math.min(n - 1, k + 1)]!, path[Math.max(0, k - 1)]!));
-    const o0 = out[k]!;
-    const nrm = norm3(sub(o0, mul(t, dot3(o0, t)))); //   the ribbon's back, facing out
-    const side = norm3(cross3(t, nrm));
-    // full a little after the root, tapering to a fine point
-    const width = w * Math.pow(Math.sin(Math.PI * Math.min(1, 0.18 + s * 0.86)), 0.75) * (s > 0.98 ? 0.15 : 1);
-    const thick = width * 0.6;
-    const ring: { p: V3; n: V3; c: [number, number, number] }[] = [];
-    for (let q = 0; q < sides; q++) {
-      const a = (q / sides) * Math.PI * 2;
-      const ca = Math.cos(a), sa = Math.sin(a);
-      const p = add(path[k]!, add(mul(side, ca * width), mul(nrm, sa * thick)));
-      const nn = norm3(add(mul(side, ca / Math.max(width, 1e-4)), mul(nrm, sa / Math.max(thick, 1e-4))));
-      // light along the back (sa > 0) and the middle of the lock; dark at the root, the tip, underneath
-      const along = Math.sin(Math.PI * Math.min(1, s * 1.15));
-      const back = Math.max(0, sa);
-      ring.push({ p, n: nn, c: mixHex(dark, light, Math.min(1, along * (0.15 + 0.85 * back * back * back))) });
-    }
-    rings.push(ring);
-  }
-  const face = (a: { p: V3; n: V3; c: [number, number, number] }, bb: typeof a, c: typeof a): void => {
-    const fn = cross3(sub(bb.p, a.p), sub(c.p, a.p));
-    const avgN = add(add(a.n, bb.n), c.n);
-    if (dot3(fn, avgN) >= 0) b.tri(a.p, bb.p, c.p, { colors: [a.c, bb.c, c.c], normals: [a.n, bb.n, c.n] });
-    else b.tri(a.p, c.p, bb.p, { colors: [a.c, c.c, bb.c], normals: [a.n, c.n, bb.n] });
+/** A band of colour lying on the smock from (x0, y0) to (x1, y1), front (side 1) or back (-1). */
+function bandOnSmock(b: MeshBuilder, x0: number, y0: number, x1: number, y1: number, side: 1 | -1, w: number, color: string, ink: string, lift = 0.006): void {
+  b.setColor(color).setPattern(PATTERN.cloth).setInk(ink).setSway(0);
+  const steps = 10;
+  const at = (t: number, o: number): V3 => {
+    const x = x0 + (x1 - x0) * t, y = y0 + (y1 - y0) * t;
+    const r = smockR(y) + lift;
+    const xx = Math.max(-r * 0.98, Math.min(r * 0.98, x));
+    const z = side * Math.sqrt(Math.max(0, r * r - xx * xx)) * SMOCK_Z;
+    return [xx, y + o, z];
   };
-  for (let k = 0; k < n - 1; k++) {
-    for (let q = 0; q < sides; q++) {
-      const q1 = (q + 1) % sides;
-      face(rings[k]![q]!, rings[k + 1]![q]!, rings[k + 1]![q1]!);
-      face(rings[k]![q]!, rings[k + 1]![q1]!, rings[k]![q1]!);
-    }
-  }
-}
-
-function stitch(b: MeshBuilder, x0: number, y0: number, x1: number, y1: number, z: number, color = '#be6f3d'): void {
-  const w = 0.0055;
-  const dx = x1 - x0;
-  const dy = y1 - y0;
-  const len = Math.hypot(dx, dy) || 1;
-  const ox = (-dy / len) * w;
-  const oy = (dx / len) * w;
-  b.setColor(color).setPattern(PATTERN.cloth).setInk('vest').setSway(0);
-  b.quad([x0 - ox, y0 - oy, z], [x0 + ox, y0 + oy, z], [x1 + ox, y1 + oy, z], [x1 - ox, y1 - oy, z]);
-}
-
-/** A stitched channel across one ellipsoidal vest panel at height y, riding just above its surface. */
-function quiltLine(b: MeshBuilder, cx: number, cy: number, cz: number, rx: number, ry: number, rz: number, y: number, side: 1 | -1, color = '#b25f2e'): void {
-  const w = 0.0045;
-  const v = (y - cy) / ry;
-  const span = Math.sqrt(Math.max(0, 1 - v * v)) * rx * 0.86;
-  const zAt = (x: number): number => {
-    const u = (x - cx) / rx;
-    return cz + side * (rz * Math.sqrt(Math.max(0, 1 - u * u - v * v)) + 0.003);
-  };
-  b.setColor(color).setPattern(PATTERN.cloth).setInk('vest').setSway(0);
-  const steps = 6;
   for (let k = 0; k < steps; k++) {
-    const x0 = cx - span + (2 * span * k) / steps, x1 = cx - span + (2 * span * (k + 1)) / steps;
-    b.quad([x0, y - w, zAt(x0)], [x1, y - w, zAt(x1)], [x1, y + w, zAt(x1)], [x0, y + w, zAt(x0)]);
+    const a = k / steps, c = (k + 1) / steps;
+    const q: [V3, V3, V3, V3] = [at(a, -w), at(c, -w), at(c, w), at(a, w)];
+    if (side > 0) b.quad(q[3], q[2], q[1], q[0]);
+    else b.quad(q[0], q[1], q[2], q[3]);
   }
 }
 
 export function heroParts(): HeroPart[] {
+  // Body: the smock, a little round collar, shorts peeking under the hem, a small satchel.
   const body = new MeshBuilder({ ink: 'lumi-body' });
-
-  // Soft shirt, shorts, and two rounded vest panels.
-  ellipsoid(body, 0, 0.53, 0, 0.145, 0.2, 0.12, TUNIC, PATTERN.plaster, 'shirt');
-  ellipsoid(body, 0, 0.286, 0.006, 0.16, 0.125, 0.122, SHORTS, PATTERN.cloth, 'shorts');
-  ellipsoid(body, -0.072, 0.545, 0.047, 0.087, 0.185, 0.108, VEST, PATTERN.cloth, 'vest');
-  ellipsoid(body, 0.072, 0.545, 0.047, 0.087, 0.185, 0.108, VEST_LIGHT, PATTERN.cloth, 'vest');
-  // Quilting: soft channels that follow each puffy panel's curve (flat strips sank inside it).
-  for (const cx of [-0.072, 0.072]) for (const y of [0.44, 0.5, 0.56, 0.62, 0.68]) quiltLine(body, cx, 0.545, 0.047, 0.087, 0.185, 0.108, y, 1);
-  ellipsoid(body, 0.008, 0.463, 0.154, 0.014, 0.018, 0.009, '#f2cb77', PATTERN.glow, 'buttons', 9);
-  ellipsoid(body, 0.008, 0.558, 0.151, 0.014, 0.018, 0.009, '#f2cb77', PATTERN.glow, 'buttons', 9);
-
-  // Canvas satchel on the left hip: a soft body, a flap with a stitched edge, a leather tab and a
-  // brass buckle; the shoulder strap crosses the chest with its own buckle.
-  ellipsoid(body, -0.19, 0.37, -0.012, 0.098, 0.1, 0.066, SATCHEL, PATTERN.cloth, 'satchel', 14);
-  ellipsoid(body, -0.19, 0.418, 0.03, 0.09, 0.058, 0.028, SATCHEL_FLAP, PATTERN.cloth, 'satchel-flap', 14);
-  for (let k = 0; k < 7; k++) {
-    const a0 = Math.PI * (1.08 + (k / 7) * 0.84), a1 = Math.PI * (1.08 + ((k + 1) / 7) * 0.84);
-    const p0: [number, number] = [-0.19 + Math.cos(a0) * 0.075, 0.418 + Math.sin(a0) * 0.045];
-    const p1: [number, number] = [-0.19 + Math.cos(a1) * 0.075, 0.418 + Math.sin(a1) * 0.045];
-    if (k % 2 === 0) stitch(body, p0[0], p0[1], p1[0], p1[1], 0.06, '#8d7a58');
+  lathe(body, SMOCK, TOP, PATTERN.cloth, 'smock', SMOCK_Z);
+  // A soft hem band and a round collar.
+  lathe(body, [[0.145, 0.176], [0.152, 0.19], [0.151, 0.207], [0.144, 0.214]], TOP_TRIM, PATTERN.cloth, 'smock-hem', SMOCK_Z * 1.02);
+  lathe(body, [[0.05, 0.548], [0.092, 0.548], [0.112, 0.562], [0.104, 0.582], [0.068, 0.59], [0.05, 0.585]], TOP_TRIM, PATTERN.cloth, 'collar', 0.92, 22, 0.006);
+  // Two big round buttons down the front.
+  for (const y of [0.47, 0.39]) {
+    const z = smockR(y) * SMOCK_Z;
+    ellipsoid(body, 0, y, z - 0.002, 0.017, 0.017, 0.008, TOP_TRIM, PATTERN.none, 'buttons', 12);
   }
-  ellipsoid(body, -0.19, 0.38, 0.05, 0.017, 0.032, 0.008, STRAP, PATTERN.cloth, 'satchel-tab', 10);
-  ellipsoid(body, -0.19, 0.372, 0.057, 0.016, 0.014, 0.005, BRASS, PATTERN.metal, 'satchel-buckle', 10);
-  body.setColor(STRAP).setPattern(PATTERN.cloth).setInk('strap');
-  body.quad([0.102, 0.713, 0.145], [0.149, 0.684, 0.145], [-0.128, 0.352, 0.139], [-0.169, 0.383, 0.139]);
-  // Stitched edges along the strap.
-  stitch(body, 0.108, 0.706, -0.16, 0.376, 0.1465, '#a07a55');
-  stitch(body, 0.143, 0.69, -0.136, 0.358, 0.1465, '#a07a55');
-  ellipsoid(body, -0.035, 0.54, 0.159, 0.035, 0.034, 0.014, '#bd985d', PATTERN.metal, 'buckle', 12);
-  ellipsoid(body, -0.035, 0.54, 0.174, 0.016, 0.016, 0.006, '#ead29b', PATTERN.metal, 'buckle', 8);
-  // A stand-up quilted collar round the neck and a little pocket flap on the right panel.
-  body.setColor(VEST).setPattern(PATTERN.cloth).setInk('collar').setSway(0);
-  body.at(translation(0, 0, 0.012), () => {
-    body.lathe([[0.104, 0.66], [0.124, 0.675], [0.124, 0.712], [0.108, 0.735], [0.094, 0.73], [0.096, 0.69]], { segments: 18, smooth: true });
-  });
-  ellipsoid(body, 0.092, 0.468, 0.141, 0.042, 0.016, 0.014, VEST_LIGHT, PATTERN.cloth, 'pocket-flap', 10);
-  // The shirt hem shows under the vest, and the shorts get a rolled hem and a side seam.
-  ellipsoid(body, 0, 0.375, 0.004, 0.152, 0.03, 0.124, '#ece3d1', PATTERN.cloth, 'shirt-hem', 16);
-  ellipsoid(body, 0, 0.198, 0.006, 0.168, 0.026, 0.13, '#5b6a54', PATTERN.cloth, 'shorts-hem', 16);
-  stitch(body, 0.16, 0.22, 0.155, 0.33, 0.035, '#53614c');
-  stitch(body, -0.16, 0.22, -0.155, 0.33, 0.035, '#53614c');
-  // Pocket seam and two soft pocket corners.
-  stitch(body, 0.055, 0.4, 0.128, 0.4, 0.155, '#c97840');
-  stitch(body, 0.055, 0.4, 0.055, 0.47, 0.155, '#c97840');
-  stitch(body, 0.128, 0.4, 0.128, 0.47, 0.155, '#c97840');
-  stitch(body, 0.055, 0.47, 0.128, 0.47, 0.155, '#c97840');
+  ellipsoid(body, 0, 0.17, 0.004, 0.122, 0.06, 0.1, SHORTS, PATTERN.cloth, 'shorts', 18);
+  // Satchel on the left hip on a strap over the right shoulder.
+  ellipsoid(body, -0.152, 0.27, 0.035, 0.058, 0.06, 0.038, SATCHEL, PATTERN.cloth, 'satchel', 16);
+  ellipsoid(body, -0.152, 0.3, 0.066, 0.056, 0.032, 0.014, SATCHEL_FLAP, PATTERN.cloth, 'satchel-flap', 14);
+  ellipsoid(body, -0.152, 0.285, 0.08, 0.012, 0.012, 0.006, BRASS, PATTERN.none, 'satchel-buckle', 10);
+  bandOnSmock(body, 0.085, 0.548, -0.13, 0.3, 1, 0.012, STRAP, 'strap');
+  bandOnSmock(body, 0.085, 0.548, -0.13, 0.3, -1, 0.012, STRAP, 'strap');
 
-  // A puffy back panel and a second strap run keep the vest and satchel legible from every angle.
-  ellipsoid(body, -0.07, 0.545, -0.048, 0.086, 0.182, 0.09, VEST, PATTERN.cloth, 'vest-back');
-  ellipsoid(body, 0.07, 0.545, -0.048, 0.086, 0.182, 0.09, VEST_LIGHT, PATTERN.cloth, 'vest-back');
-  for (const y of [0.43, 0.52, 0.61, 0.68]) stitch(body, -0.135, y, 0.135, y, -0.143, y === 0.52 ? '#bc6d3c' : '#d2844a');
-  for (const x of [-0.105, 0, 0.105]) stitch(body, x, 0.42, x * 0.92, 0.68, -0.145, '#c77a43');
-  body.setColor('#79583f').setPattern(PATTERN.cloth).setInk('strap').setSway(0);
-  body.quad([0.102, 0.713, -0.145], [0.149, 0.684, -0.145], [-0.128, 0.352, -0.149], [-0.169, 0.383, -0.149]);
-
+  // Head: the skull, small ears, the hair shell, the face, the lamp bead.
   const head = new MeshBuilder({ ink: 'lumi-head' });
-  ellipsoid(head, 0, 0.175, 0.006, 0.188, 0.193, 0.163, SKIN, PATTERN.none, SOFT_HERO_INK, 16);
-  // Ears peek from the fluffy hair on either side.
-  ellipsoid(head, -0.166, 0.17, 0.006, 0.045, 0.052, 0.039, SKIN, PATTERN.none, SOFT_HERO_INK, 11);
-  ellipsoid(head, 0.166, 0.17, 0.006, 0.045, 0.052, 0.039, SKIN, PATTERN.none, SOFT_HERO_INK, 11);
-  // Hair: one smooth soft mass, a few broad clumps barely swelling out of it, and tapered pointed
-  // locks round its edge (fringe, over the ears, nape, crown) so the outline is shaggy and soft like
-  // brushed hair, not a dome or a cluster of balls. Everything is smooth-shaded on the soft inner
-  // ink id: no lines inside the hair; only the cap traces 小灯's outline.
-  // (A little fuller than the head: the hair stands off it in a soft, round mass.)
-  const cap = { x: 0, y: 0.285, z: -0.05, rx: 0.236, ry: 0.198, rz: 0.196 };
-  ellipsoidFine(head, cap.x, cap.y, cap.z, cap.rx, cap.ry, cap.rz, HAIR, SOFT_HAIR_INK, 30);
-  const jitter = (i: number, k: number): number => {
-    const v = Math.sin(i * 12.9898 + k * 78.233) * 43758.5453;
-    return v - Math.floor(v);
-  };
-  /** A point on the cap: azimuth (0 = +x, π/2 = +z front), height -1..1 on it, pushed by `out`. */
-  const onCap = (az: number, h: number, out = 1): [number, number, number] => {
-    const ring = Math.sqrt(Math.max(0, 1 - h * h));
-    return [cap.x + Math.cos(az) * ring * cap.rx * out, cap.y + h * cap.ry * out, cap.z + Math.sin(az) * ring * cap.rz * out];
-  };
-  // Broad clumps: big, smooth, mostly sunk in the cap; they only shape the mass into soft bunches.
-  const clumps = [
-    [1.15, 0.55, 0.095], [1.95, 0.55, 0.095], [0.35, 0.45, 0.1], [2.8, 0.45, 0.1], [-0.6, 0.5, 0.1],
-    [-1.55, 0.55, 0.105], [-2.5, 0.5, 0.1], [1.57, 0.88, 0.1], [-1.57, 0.85, 0.1], [0.6, 0.0, 0.09],
-    [2.55, 0.0, 0.09], [-0.9, 0.05, 0.095], [-2.25, 0.05, 0.095], [-1.57, -0.2, 0.1],
-  ] as const;
-  clumps.forEach(([az, h, r]) => {
-    const [x, y, z] = onCap(az, h, 0.86);
-    const ry = Math.min(r * 0.82, 0.482 - y);
-    ellipsoidFine(head, x, y, z, r, ry, r * 0.92, HAIR, SOFT_HAIR_INK, 20);
-  });
-  // Curly locks over the soft mass: tapering ribbons lying just proud of the cap, combed by the
-  // head's shape, every tip lifting off and curling out and back. The mass and its fuzzy outline
-  // stay; the locks give it direction and break its edge into curls.
-  const capDir = (az: number, h: number): V3 => {
-    const ring = Math.sqrt(Math.max(0, 1 - h * h));
-    return norm3([Math.cos(az) * ring / cap.rx, h / cap.ry, Math.sin(az) * ring / cap.rz]);
-  };
-  /** A lock from (az0, h0) on the cap, combed by (daz, dh) over its run, its tip lifting off and curling. */
-  const lockAt = (az0: number, h0: number, daz: number, dh: number, w: number, curl: number, k: number): void => {
-    const steps = 10;
-    const path: V3[] = [], outs: V3[] = [];
-    const h1 = Math.max(-0.75, Math.min(0.97, h0 + dh));
-    for (let i = 0; i <= steps; i++) {
-      const s = i / steps;
-      const h = h0 + (h1 - h0) * s;
-      const az = az0 + daz * s;
-      const o = capDir(az, h);
-      // it rises off the mass along its run, most at the tip, so the tips stand out of the outline
-      let p: V3 = onCap(az, h, 0.99 + 0.05 * Math.sin(Math.PI * Math.min(1, s * 1.3)) + 0.09 * s * s);
-      if (s > 0.6) {
-        const th = ((s - 0.6) / 0.4) * curl;
-        const fall = norm3(sub(onCap(az0 + daz, h1, 1), onCap(az0 + daz * 0.6, h0 + (h1 - h0) * 0.6, 1)));
-        p = add(p, add(mul(o, Math.sin(th) * 0.04), mul(fall, -(1 - Math.cos(th)) * 0.022)));
-      }
-      if (p[1] > 0.482) p = [p[0], 0.482, p[2]];
-      path.push(p);
-      outs.push(o);
-    }
-    const tone = jitter(k, 60);
-    curlLock(head, path, outs, w, tone > 0.5 ? '#5c3d29' : '#533622', tone > 0.66 ? '#bb8d61' : tone > 0.33 ? '#a6784f' : '#93673f');
-  };
-  // Locks all over the mass, roots scattered on the cap, each combed mostly down and round the
-  // head but each its own way, overlapping like a head of curls rather than ribs from one point.
-  for (let i = 0; i < 46; i++) {
-    const az = jitter(i, 30) * Math.PI * 2;
-    const front = Math.max(0, Math.sin(az)); //      1 at the face
-    // (over the face the roots stay up on the crown, where the fringe takes over)
-    const h0 = front > 0.6 ? 0.95 - jitter(i, 31) * 0.3 : 0.95 - jitter(i, 31) * 1.15;
-    const len = 0.32 + jitter(i, 32) * 0.3;
-    // down the head, swirling to one side or the other; over the face they stop short of the brow
-    let dh = -len * (0.75 + jitter(i, 33) * 0.4);
-    if (front > 0.6 && h0 + dh < 0.12) dh = 0.12 - h0;
-    const daz = (jitter(i, 34) - 0.5) * 0.9 + 0.2;
-    lockAt(az, h0, daz, dh, 0.042 + jitter(i, 35) * 0.016, 2.0 + jitter(i, 36) * 1.2, i);
+  ellipsoid(head, SK.x, SK.y, SK.z, SK.rx, SK.ry, SK.rz, SKIN, PATTERN.none, SOFT_HERO_INK, 28);
+  for (const s of [-1, 1]) ellipsoid(head, s * 0.222, 0.19, 0.005, 0.034, 0.044, 0.028, SKIN, PATTERN.none, SOFT_HERO_INK, 12);
+  head.setPattern(PATTERN.none).setInkId(SOFT_HERO_INK).setSway(0);
+  sculpt(head, [SK.x, SK.y, SK.z], [SK.rx, SK.ry, SK.rz], 120, 56, hairShell, hairColor);
+  // A tiny nose, a small smile and soft rosy cheeks.
+  onFace(head, 0, 0.152, -0.002, () => ellipsoid(head, 0, 0, 0, 0.016, 0.011, 0.009, SKIN_SHADE, PATTERN.none, SOFT_HERO_INNER_INK, 12));
+  for (let k = 0; k < 7; k++) {
+    const t = (k / 6) * 2 - 1;
+    onFace(head, t * 0.02, 0.118 - (1 - t * t) * 0.007 + Math.abs(t) * 0.002, -0.001, () => ellipsoid(head, 0, 0, 0, 0.0055, 0.0042, 0.003, MOUTH, PATTERN.none, SOFT_HERO_INNER_INK, 8));
   }
-  // fringe: short locks falling forward and curling out over the forehead, tips well above the eyes
-  for (let i = 0; i < 7; i++) {
-    const az = Math.PI / 2 + (i - 3) * 0.26 + (jitter(i, 50) - 0.5) * 0.1;
-    lockAt(az - 0.2, 0.62, 0.3 + (jitter(i, 51) - 0.5) * 0.3, -0.48 - jitter(i, 52) * 0.08, 0.044 + jitter(i, 53) * 0.01, 2.2 + jitter(i, 54) * 0.6, i + 100);
+  for (const s of [-1, 1]) onFace(head, s * 0.128, 0.13, -0.001, () => ellipsoid(head, 0, 0, 0, 0.038, 0.024, 0.006, CHEEK, PATTERN.none, SOFT_HERO_INNER_INK, 14));
+  // The signature warm lamp bead, clipped into the hair over the right temple.
+  {
+    const p = onHair(0.95, 0.7, 1.0);
+    ellipsoid(head, p[0], p[1], p[2], 0.03, 0.016, 0.028, '#b48f58', PATTERN.none, 'clip', 12);
+    ellipsoid(head, p[0] + 0.012, p[1] + 0.03, p[2] + 0.012, 0.046, 0.046, 0.044, BEAD, PATTERN.glow, 'bead', 16);
+    ellipsoid(head, p[0] - 0.006, p[1] + 0.05, p[2] + 0.04, 0.013, 0.011, 0.008, '#fff3b8', PATTERN.glow, 'bead-highlight', 8);
   }
 
-  // Simple, gentle face: round dot eyes, soft blush, no brow or nose strokes.
-  ellipsoid(head, -0.077, 0.15, 0.151, 0.018, 0.02, 0.016, EYE, PATTERN.none, SOFT_HERO_INNER_INK, 10);
-  ellipsoid(head, 0.077, 0.15, 0.151, 0.018, 0.02, 0.016, EYE, PATTERN.none, SOFT_HERO_INNER_INK, 10);
-  ellipsoid(head, -0.072, 0.157, 0.166, 0.005, 0.006, 0.003, '#fff4dc', PATTERN.none, SOFT_HERO_INNER_INK, 8);
-  ellipsoid(head, 0.082, 0.157, 0.166, 0.005, 0.006, 0.003, '#fff4dc', PATTERN.none, SOFT_HERO_INNER_INK, 8);
-  ellipsoid(head, -0.113, 0.112, 0.134, 0.037, 0.024, 0.012, CHEEK, PATTERN.none, SOFT_HERO_INNER_INK, 10);
-  ellipsoid(head, 0.113, 0.112, 0.134, 0.037, 0.024, 0.012, CHEEK, PATTERN.none, SOFT_HERO_INNER_INK, 10);
-
-  // The signature warm lamp bead is round and visibly emissive, held by a little gold clip.
-  ellipsoid(head, 0.143, 0.4, 0.058, 0.026, 0.014, 0.025, '#a98652', PATTERN.metal, 'clip', 10);
-  ellipsoid(head, 0.162, 0.43, 0.078, 0.049, 0.049, 0.046, BEAD, PATTERN.glow, 'bead', 14);
-  ellipsoid(head, 0.134, 0.446, 0.094, 0.014, 0.012, 0.009, '#fff0aa', PATTERN.glow, 'bead-highlight', 8);
+  // Eyes, on their own joint so they can blink: tall shining ovals with two catchlights.
+  const eyes = new MeshBuilder({ ink: 'lumi-eyes' });
+  for (const s of [-1, 1]) {
+    onFace(eyes, s * 0.078, 0.186, -0.004, () => {
+      ellipsoid(eyes, 0, 0, 0, 0.029, 0.039, 0.011, EYE, PATTERN.none, SOFT_HERO_INNER_INK, 16);
+      ellipsoid(eyes, 0, -0.018, 0.004, 0.02, 0.013, 0.008, EYE_LOW, PATTERN.none, SOFT_HERO_INNER_INK, 12);
+      ellipsoid(eyes, s * 0.009, 0.014, 0.01, 0.011, 0.012, 0.004, '#ffffff', PATTERN.none, SOFT_HERO_INNER_INK, 12);
+      ellipsoid(eyes, -s * 0.01, -0.016, 0.01, 0.005, 0.005, 0.003, '#fff8ee', PATTERN.none, SOFT_HERO_INNER_INK, 8);
+    });
+  }
 
   const arm = (side: 'armL' | 'armR'): MeshData => {
     const s = side === 'armL' ? -1 : 1;
     const b = new MeshBuilder({ ink: `lumi-${side}` });
-    ellipsoid(b, s * 0.014, -0.09, 0, 0.068, 0.145, 0.078, TUNIC, PATTERN.plaster, 'sleeve', 14);
-    // Two soft folds where the long sleeve bunches, then a gathered cuff.
-    ellipsoid(b, s * 0.016, -0.072, 0.002, 0.071, 0.02, 0.081, '#ebe2d0', PATTERN.cloth, 'sleeve-fold', 12);
-    ellipsoid(b, s * 0.017, -0.138, 0.002, 0.066, 0.018, 0.077, '#ebe2d0', PATTERN.cloth, 'sleeve-fold', 12);
-    ellipsoid(b, s * 0.018, -0.194, 0.002, 0.061, 0.037, 0.071, '#e8dfcf', PATTERN.cloth, 'cuff', 12);
-    // A small mitten hand with a thumb.
-    ellipsoid(b, s * 0.022, -0.252, 0.008, 0.046, 0.054, 0.041, SKIN, PATTERN.plaster, 'hand', 12);
-    ellipsoid(b, s * 0.002, -0.238, 0.038, 0.017, 0.024, 0.016, SKIN, PATTERN.plaster, 'hand', 9);
+    // A puffed short sleeve, a slim arm angled a little out, a round hand (no fingers).
+    ellipsoid(b, s * 0.012, -0.03, 0, 0.05, 0.056, 0.05, TOP, PATTERN.cloth, 'sleeve', 16);
+    ellipsoid(b, s * 0.016, -0.068, 0, 0.046, 0.016, 0.046, TOP_TRIM, PATTERN.cloth, 'cuff', 14);
+    ellipsoid(b, s * 0.02, -0.145, 0.004, 0.025, 0.075, 0.025, SKIN, PATTERN.none, 'arm', 12);
+    ellipsoid(b, s * 0.022, -0.238, 0.008, 0.041, 0.041, 0.04, SKIN, PATTERN.none, 'hand', 16);
     return b.build();
   };
 
   const leg = (side: 'legL' | 'legR'): MeshData => {
     const b = new MeshBuilder({ ink: `lumi-${side}` });
-    ellipsoid(b, 0, -0.035, 0.008, 0.05, 0.095, 0.046, SKIN, PATTERN.plaster, 'leg', 12);
-    // Lace-up boot: shaft, folded sock, toe cap, a thick sole with a heel, eyelets and crossed laces.
-    ellipsoid(b, 0, -0.128, 0.018, 0.064, 0.072, 0.07, SHOE, PATTERN.cloth, 'boot', 14);
-    ellipsoid(b, 0, -0.078, 0.006, 0.058, 0.022, 0.056, SOCK, PATTERN.cloth, 'sock', 12);
-    ellipsoid(b, 0, -0.092, 0.006, 0.066, 0.016, 0.066, '#8a6446', PATTERN.cloth, 'boot-cuff', 12);
-    ellipsoid(b, 0, -0.16, 0.058, 0.064, 0.042, 0.068, '#8d6748', PATTERN.cloth, 'boot-toe', 14);
-    ellipsoid(b, 0, -0.193, 0.03, 0.072, 0.016, 0.104, SHOE_DARK, PATTERN.dirt, 'sole', 14);
-    ellipsoid(b, 0, -0.19, -0.03, 0.06, 0.02, 0.045, SHOE_DARK, PATTERN.dirt, 'heel', 10);
-    // Sole edge stitch round the toe.
-    for (let k = 0; k < 4; k++) {
-      const a0 = -0.9 + k * 0.45, a1 = a0 + 0.3;
-      b.setColor('#c7a77c').setPattern(PATTERN.cloth).setInk('welt').setSway(0);
-      const p = (a: number): [number, number, number] => [Math.sin(a) * 0.062, -0.18, 0.03 + Math.cos(a) * 0.092];
-      const q = (a: number): [number, number, number] => [Math.sin(a) * 0.062, -0.174, 0.03 + Math.cos(a) * 0.092];
-      b.quad(p(a0), p(a1), q(a1), q(a0));
-    }
-    for (const y of [-0.104, -0.126, -0.148]) {
-      ellipsoid(b, -0.03, y, 0.08 - (y + 0.104) * 0.4, 0.007, 0.007, 0.004, BRASS, PATTERN.metal, 'eyelet', 6);
-      ellipsoid(b, 0.03, y, 0.08 - (y + 0.104) * 0.4, 0.007, 0.007, 0.004, BRASS, PATTERN.metal, 'eyelet', 6);
-    }
-    b.setColor('#e4c896').setPattern(PATTERN.cloth).setInk('laces').setSway(0);
-    const lz = (y: number): number => 0.086 - (y + 0.104) * 0.4;
-    for (const [ya, yb] of [[-0.104, -0.126], [-0.126, -0.148]] as const) {
-      b.quad([-0.03, ya, lz(ya)], [-0.022, ya - 0.004, lz(ya)], [0.03, yb + 0.004, lz(yb)], [0.022, yb, lz(yb)]);
-      b.quad([0.03, ya, lz(ya)], [0.022, ya - 0.004, lz(ya)], [-0.03, yb + 0.004, lz(yb)], [-0.022, yb, lz(yb)]);
-    }
-    // A little bow at the top.
-    ellipsoid(b, -0.014, -0.1, lz(-0.1) + 0.002, 0.012, 0.006, 0.004, '#e4c896', PATTERN.cloth, 'laces', 8);
-    ellipsoid(b, 0.014, -0.1, lz(-0.1) + 0.002, 0.012, 0.006, 0.004, '#e4c896', PATTERN.cloth, 'laces', 8);
+    // A thin leg, a folded sock, a round little shoe.
+    ellipsoid(b, 0, -0.075, 0, 0.026, 0.075, 0.026, SKIN, PATTERN.none, 'leg', 12);
+    ellipsoid(b, 0, -0.142, 0.002, 0.031, 0.024, 0.031, SOCK, PATTERN.cloth, 'sock', 12);
+    ellipsoid(b, 0, -0.17, 0.02, 0.047, 0.036, 0.066, SHOE, PATTERN.none, 'shoe', 16);
+    ellipsoid(b, 0, -0.196, 0.02, 0.046, 0.009, 0.064, SHOE_SOLE, PATTERN.none, 'sole', 14);
     return b.build();
   };
 
   return [
-    { name: 'body', mesh: body.build(), joint: [0, 0, 0] },
-    { name: 'head', mesh: head.build(), joint: [0, 0.705, 0] },
-    { name: 'armL', mesh: arm('armL'), joint: [-0.15, 0.665, 0] },
-    { name: 'armR', mesh: arm('armR'), joint: [0.15, 0.665, 0] },
-    { name: 'legL', mesh: leg('legL'), joint: [-0.078, 0.205, 0] },
-    { name: 'legR', mesh: leg('legR'), joint: [0.078, 0.205, 0] },
+    { name: 'body', mesh: body.build(), joint: HERO_JOINTS.body },
+    { name: 'head', mesh: head.build(), joint: HERO_JOINTS.head },
+    { name: 'eyes', mesh: eyes.build(), joint: HERO_JOINTS.eyes },
+    { name: 'armL', mesh: arm('armL'), joint: HERO_JOINTS.armL },
+    { name: 'armR', mesh: arm('armR'), joint: HERO_JOINTS.armR },
+    { name: 'legL', mesh: leg('legL'), joint: HERO_JOINTS.legL },
+    { name: 'legR', mesh: leg('legR'), joint: HERO_JOINTS.legR },
   ];
+}
+
+/** What she wears in the body slot, built in the frame of the joint it rides on. */
+export function heroWornMesh(kind: HeroWorn): { joint: HeroJoint; mesh: MeshData } {
+  const b = new MeshBuilder({ ink: `worn-${kind}` });
+  if (kind === 'strawhat') {
+    // A wide soft brim and a round crown with a red band, sitting on the hair.
+    b.at(translation(0, 0.315, -0.015), () => {
+      b.rotateX(-0.1);
+      lathe(b, [[0, -0.01], [0.24, -0.012], [0.36, -0.03], [0.385, -0.02], [0.375, -0.002], [0.3, 0.012], [0.245, 0.02]], '#ecd391', PATTERN.thatch, 'hat-brim', 1, 32);
+      lathe(b, [[0.25, 0.015], [0.258, 0.07], [0.24, 0.13], [0.17, 0.168], [0, 0.178]], '#e6c67d', PATTERN.thatch, 'hat-crown', 1, 28);
+      lathe(b, [[0.253, 0.02], [0.262, 0.04], [0.26, 0.062], [0.255, 0.068]], '#d0584a', PATTERN.cloth, 'hat-band', 1, 28);
+    });
+    return { joint: 'head', mesh: b.build() };
+  }
+  if (kind === 'scarf') {
+    // A plump knitted roll round the neck and a short tail falling over the chest.
+    b.setColor('#d4504a').setPattern(PATTERN.cloth).setInk('scarf').setSway(0);
+    b.at(translation(0, 0.552, 0.004), () => {
+      b.scale(1, 1, 0.9);
+      const R = 0.1, r = 0.045, seg = 24, ring = 10;
+      for (let i = 0; i < seg; i++) {
+        for (let j = 0; j < ring; j++) {
+          const p = (a: number, c: number): [number, number, number] => [Math.sin(a) * (R + Math.cos(c) * r), Math.sin(c) * r, Math.cos(a) * (R + Math.cos(c) * r)];
+          const nrm = (a: number, c: number): [number, number, number] => [Math.sin(a) * Math.cos(c), Math.sin(c), Math.cos(a) * Math.cos(c)];
+          const a0 = (i / seg) * Math.PI * 2, a1 = ((i + 1) / seg) * Math.PI * 2, c0 = (j / ring) * Math.PI * 2, c1 = ((j + 1) / ring) * Math.PI * 2;
+          b.quad(p(a0, c0), p(a0, c1), p(a1, c1), p(a1, c0), { normals: [nrm(a0, c0), nrm(a0, c1), nrm(a1, c1), nrm(a1, c0)] });
+        }
+      }
+    });
+    ellipsoid(b, -0.055, 0.465, 0.112, 0.036, 0.075, 0.02, '#d4504a', PATTERN.cloth, 'scarf', 14);
+    ellipsoid(b, -0.057, 0.39, 0.112, 0.038, 0.013, 0.022, '#f0d9b5', PATTERN.cloth, 'scarf-fringe', 12);
+    return { joint: 'body', mesh: b.build() };
+  }
+  if (kind === 'armor') {
+    // A breastplate of light boards over the smock, round-shouldered, with leather straps.
+    lathe(b, [[0.128, 0.28], [0.13, 0.34], [0.124, 0.42], [0.112, 0.49], [0.094, 0.535], [0.07, 0.56]], '#b98a55', PATTERN.planks, 'armor', SMOCK_Z * 1.12, 22);
+    lathe(b, [[0.126, 0.27], [0.133, 0.28], [0.133, 0.295], [0.126, 0.3]], '#7d5636', PATTERN.cloth, 'armor-belt', SMOCK_Z * 1.14, 22);
+    for (const s of [-1, 1]) {
+      ellipsoid(b, s * 0.095, 0.53, 0, 0.048, 0.03, 0.06, '#a77a4a', PATTERN.planks, 'armor-pauldron', 14);
+      ellipsoid(b, s * 0.06, 0.48, 0.1, 0.011, 0.011, 0.006, BRASS, PATTERN.none, 'armor-rivet', 8);
+    }
+    return { joint: 'body', mesh: b.build() };
+  }
+  // basket: a woven pannier on her back on two straps.
+  b.at(translation(0, 0.36, -0.17), () => {
+    b.rotateX(0.12);
+    lathe(b, [[0, -0.1], [0.085, -0.1], [0.098, -0.06], [0.106, 0.06], [0.112, 0.1], [0.1, 0.104], [0.094, 0.07], [0, 0.07]], '#c49a5c', PATTERN.thatch, 'basket', 0.8, 20);
+  });
+  for (const s of [-1, 1]) bandOnSmock(b, s * 0.06, 0.55, s * 0.08, 0.36, 1, 0.011, STRAP, 'basket-strap');
+  return { joint: 'body', mesh: b.build() };
 }
 
 export type HeroAct = 'chop' | 'mine' | 'pick' | 'gather' | 'fuel' | 'place' | 'attack';
@@ -387,6 +406,8 @@ export interface HeroPose {
   /** Walk cycle radians. */
   phase: number;
   moving: boolean;
+  /** Seconds on a free-running clock (blinks, idle fidgets). Not the sim's. */
+  time?: number;
   /** Working: which motion, and how far through one swing (0–1). */
   act?: HeroAct | null;
   actT?: number;
@@ -418,32 +439,84 @@ function workPose(act: HeroAct, t: number): { armR: number; armL: number; lean: 
   return { armR: -1.2 * reach, armL: -0.3 * reach, lean: 0.12 * reach, head: 0.06 * reach };
 }
 
+// A smooth bump 0→1→0 over [a, b] on a repeating clock of `period` seconds.
+const pulse = (t: number, period: number, a: number, b: number): number => {
+  const u = ((t % period) + period) % period;
+  if (u < a || u > b) return 0;
+  return Math.sin(((u - a) / (b - a)) * Math.PI);
+};
+
+/** How shut her eyes are now (0 open, 1 shut): a quick blink every few seconds, now and then twice. */
+export function heroBlink(time: number): number {
+  const u = ((time % 3.7) + 3.7) % 3.7;
+  const one = (c: number): number => Math.max(0, 1 - Math.abs(u - c) / 0.075);
+  return Math.min(1, one(3.45) + (Math.floor(time / 3.7) % 3 === 1 ? one(3.62) : 0));
+}
+
 /** Slot matrix per joint. Feet of the bind pose sit on y. */
 export function heroMatrices(pose: HeroPose): Record<HeroJoint, Mat4> {
-  const swing = pose.moving ? Math.sin(pose.phase) : Math.sin(pose.phase) * 0.06;
-  const bob = pose.moving ? Math.abs(Math.sin(pose.phase)) * 0.042 : Math.sin(pose.phase * 0.5) * 0.01;
-  const place = (joint: readonly [number, number, number], rot: Mat4): Mat4 =>
-    compose(translation(pose.x, pose.y + bob, pose.z), rotationY(pose.yaw), translation(joint[0], joint[1], joint[2]), rot);
+  const J = HERO_JOINTS;
+  const time = pose.time ?? pose.phase / 2;
+  const blink = heroBlink(time);
+  const eyeY = SK.y - 0.03 + J.head[1];
+  const root = compose(translation(pose.x, pose.y, pose.z), rotationY(pose.yaw));
+  const eyesOn = (head: Mat4): Mat4 => compose(head, translation(0, eyeY - J.head[1], 0.2), scaling(1, 1 - 0.9 * blink, 1), translation(0, -(eyeY - J.head[1]), -0.2));
   if (pose.act && !pose.moving) {
     const w = workPose(pose.act, Math.min(1, Math.max(0, pose.actT ?? 0)));
     // Lean from the hips: the body tips forward round the hip joint, and the head and arms ride on it.
-    const hip = compose(translation(pose.x, pose.y + bob, pose.z), rotationY(pose.yaw), translation(0, 0.3, 0), rotationX(w.lean), translation(0, -0.3, 0));
+    const hip = compose(root, translation(0, 0.22, 0), rotationX(w.lean), translation(0, -0.22, 0));
     const onBody = (joint: readonly [number, number, number], rot: Mat4): Mat4 => compose(hip, translation(joint[0], joint[1], joint[2]), rot);
+    const head = onBody(J.head, rotationX(w.head));
     return {
-      body: onBody([0, 0, 0], rotationX(0)),
-      head: onBody([0, 0.705, 0], rotationX(w.head)),
-      armL: onBody([-0.15, 0.665, 0], rotationX(w.armL)),
-      armR: onBody([0.15, 0.665, 0], rotationX(w.armR)),
-      legL: place([-0.078, 0.205, 0], rotationX(0)),
-      legR: place([0.078, 0.205, 0], rotationX(0)),
+      body: onBody(J.body, rotationX(0)),
+      head,
+      eyes: eyesOn(head),
+      armL: onBody(J.armL, rotationX(w.armL)),
+      armR: onBody(J.armR, rotationX(w.armR)),
+      legL: compose(root, translation(J.legL[0], J.legL[1], J.legL[2])),
+      legR: compose(root, translation(J.legR[0], J.legR[1], J.legR[2])),
     };
   }
+  if (pose.moving) {
+    // A bouncy little trot: two hops a stride, landing with a squash, the body leaning in, the head
+    // bobbing a beat behind, arms swinging wide from the shoulder.
+    const s = Math.sin(pose.phase);
+    const hop = Math.abs(Math.sin(pose.phase));
+    const land = 1 - hop;
+    const bob = hop * 0.055;
+    const squash = 1 - land * land * 0.06;
+    const body = compose(root, translation(0, bob, 0), rotationX(0.08), rotationZ(s * 0.05), scaling(1 + (1 - squash) * 0.6, squash, 1 + (1 - squash) * 0.6));
+    const at = (joint: readonly [number, number, number]): Mat4 => compose(body, translation(joint[0], joint[1] * 1, joint[2]));
+    const head = compose(at(J.head), rotationX(-0.06 + Math.sin(pose.phase * 2 - 0.9) * 0.05), rotationZ(-s * 0.06));
+    return {
+      body,
+      head,
+      eyes: eyesOn(head),
+      armL: compose(at(J.armL), rotationX(-s * 0.85), rotationZ(-0.22 - hop * 0.12)),
+      armR: compose(at(J.armR), rotationX(s * 0.85), rotationZ(0.22 + hop * 0.12)),
+      legL: compose(root, translation(J.legL[0], J.legL[1] + bob * 0.9, J.legL[2]), rotationX(s * 0.8)),
+      legR: compose(root, translation(J.legR[0], J.legR[1] + bob * 0.9, J.legR[2]), rotationX(-s * 0.8)),
+    };
+  }
+  // Standing: she breathes, sways from foot to foot, tilts her head one way and the other, now and
+  // then looks round to one side, and gives a little bounce on her toes.
+  const breathe = Math.sin(time * 2.4);
+  const sway = Math.sin(time * 0.9);
+  const look = pulse(time, 7.3, 4.2, 6.0) - pulse(time + 3.1, 9.1, 5.0, 6.6);
+  const bounce = pulse(time, 5.9, 2.0, 2.45);
+  const lift = bounce * 0.03;
+  const squash = 1 - pulse(time, 5.9, 1.85, 2.05) * 0.05 - pulse(time, 5.9, 2.45, 2.65) * 0.04;
+  const body = compose(root, translation(0, lift, 0), rotationZ(sway * 0.025), scaling(1 + (1 - squash) * 0.5, squash * (1 + breathe * 0.012), 1 + (1 - squash) * 0.5));
+  const at = (joint: readonly [number, number, number]): Mat4 => compose(body, translation(joint[0], joint[1], joint[2]));
+  const head = compose(at(J.head), rotationY(look * 0.5), rotationZ(Math.sin(time * 0.7 + 1) * 0.08 - sway * 0.03), rotationX(Math.sin(time * 0.5) * 0.03 - 0.02));
+  const flap = bounce * 0.35;
   return {
-    body: place([0, 0, 0], rotationX(pose.moving ? Math.sin(pose.phase) * 0.018 : Math.sin(pose.phase * 0.5) * 0.012)),
-    head: place([0, 0.705, 0], rotationX(pose.moving ? Math.sin(pose.phase * 0.5) * 0.025 : Math.sin(pose.phase * 0.5) * 0.04)),
-    armL: place([-0.15, 0.665, 0], rotationX(-swing * 0.58)),
-    armR: place([0.15, 0.665, 0], rotationX(swing * 0.58)),
-    legL: place([-0.078, 0.205, 0], rotationX(swing * 0.72)),
-    legR: place([0.078, 0.205, 0], rotationX(-swing * 0.72)),
+    body,
+    head,
+    eyes: eyesOn(head),
+    armL: compose(at(J.armL), rotationX(Math.sin(time * 0.9 + 0.5) * 0.06), rotationZ(-0.12 - flap - breathe * 0.02)),
+    armR: compose(at(J.armR), rotationX(-Math.sin(time * 0.9 + 0.5) * 0.06), rotationZ(0.12 + flap + breathe * 0.02)),
+    legL: compose(root, translation(J.legL[0], J.legL[1] + lift, J.legL[2])),
+    legR: compose(root, translation(J.legR[0], J.legR[1] + lift, J.legR[2])),
   };
 }

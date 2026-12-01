@@ -5,5 +5,5 @@ export { createIslandView } from './render/view';
 export type { IslandCameraSettings, IslandClimate, IslandContent, IslandCreature, IslandFire, IslandGhost, IslandSurvival, IslandOptions, IslandProp, IslandRay, IslandStats, IslandView } from './render/view';
 export type { CreatureKind } from './island/creatures';
 export type { HeldTool, PotState } from './island/props';
-export type { HeroAct } from './island/hero';
+export type { HeroAct, HeroWorn } from './island/hero';
 export type { DayPart } from './life/api';

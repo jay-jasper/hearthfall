@@ -446,6 +446,11 @@ void main(){
   int pat = int(vPat + 0.5);
   float s = toneOf(n);
   if (pat == 30) s = mix(0.76, 1.0, smoothstep(-0.45, 0.85, dot(n, uLight)));   // hair: a soft fall-off, no tone steps
+  // Slot param b = 2: 小灯 herself, painted clean: a soft wrapped light with no tone steps, little
+  // pencil or hatching on her, and a gentle rim of light round her edge (below), so she reads as a
+  // round, solid little figure against the watercolour page.
+  bool clean = vParams.y > 1.5;
+  if (clean) s = mix(0.8, 1.03, smoothstep(-0.6, 0.85, dot(n, uLight)));
   bool top = n.y > 0.9;
   bool side = abs(n.y) < 0.5;
   // The horizontal direction along this face, and the coordinate along it.
@@ -1024,6 +1029,7 @@ void main(){
       // the darkest faces get a second, crossing layer
       amount = max(amount, hatchLayer(hp / 1.3, vec2(-hd.y, hd.x), 9.0) * 0.6);
     }
+    if (clean) { hatchable *= 0.12; pen *= 0.3; }
     col *= 1.0 - uHatch * hatchable * amount * 0.17;
     col = mix(col, uInk, clamp(pen * uPencil, 0.0, 1.0));
 
@@ -1043,6 +1049,11 @@ void main(){
     glow = max(glow, fire * 0.1 * uGlow);
     float moonRim = uGlow * pow(1.0 - abs(dot(normalize(n), normalize(uZOrigin - vW))), 3.2);
     col += vec3(0.018, 0.035, 0.085) * moonRim;
+    if (clean) {
+      // A soft rim of sky light round her edge, stronger on the side away from the sun.
+      float edgeLight = pow(1.0 - abs(dot(normalize(n), normalize(uZOrigin - vW))), 2.6);
+      col += vec3(0.16, 0.15, 0.13) * edgeLight * (0.55 + 0.45 * (1.0 - max(dot(n, uLight), 0.0))) * (1.0 - 0.7 * uGlow);
+    }
   }
 
 #ifdef RIM

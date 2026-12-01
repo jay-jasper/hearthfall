@@ -6,7 +6,7 @@ import * as THREE from 'three';
 import { CELL_H, chunksAcross, groundMapFor, ISLAND_DIMS, type WorldDims } from '@/core/dims';
 import { hash } from '@/core/rand';
 import { meshBounds, parseColor, type MeshData } from '@/gen/mesh';
-import { heroMatrices, heroParts, type HeroPose } from '@/island/hero';
+import { heroMatrices, heroParts, heroWornMesh, type HeroPose, type HeroWorn } from '@/island/hero';
 import { burrowMesh, creatureMatrix, creatureMesh, nestMesh, type CreatureKind } from '@/island/creatures';
 import type { Mat4 } from '@/core/mat4';
 import { benchMesh, berryBushMesh, broadleafMesh, clamMesh, dropMesh, firepitMesh, hearthMesh, heldToolMesh, pineMesh, potMesh, rockMesh, saplingMesh, stumpMesh, type HeldTool, type PotState } from '@/island/props';
@@ -177,6 +177,8 @@ export interface IslandView {
   setSurvival(state: IslandSurvival): void;
   /** The tool in 小灯's right hand, or none. */
   setHeld(tool: HeldTool | null): void;
+  /** What she wears in the body slot that shows on her (hat, scarf, armor, basket), or nothing. */
+  setWorn(worn: HeroWorn | null): void;
   /** M4: the creatures near enough to see (the page culls; hidden ones are left out). */
   setCreatures(list: readonly IslandCreature[]): void;
   /** M4: season and weather (the tree colours, bare branches, settled snow, rain and snow falling). */
@@ -657,7 +659,7 @@ export function createIslandView(canvas: HTMLCanvasElement, opts: IslandOptions 
   const heroSlots = new Map<string, number>();
   for (const part of heroParts()) {
     const slot = slots.alloc(true);
-    slots.setParams(slot, 1, 1, 0, 0); // b = 1: living, no snow settles
+    slots.setParams(slot, 1, 2, 0, 0); // b = 2: living (no snow settles) and painted clean (her own soft light)
     heroSlots.set(part.name, slot);
     heroPool.pool.put(part.name, 1, part.mesh, slot);
   }
@@ -671,6 +673,17 @@ export function createIslandView(canvas: HTMLCanvasElement, opts: IslandOptions 
     heroPool.pool.put(`held-${tool}`, 1, heldToolMesh(tool), slot);
   }
   let held: HeldTool | null = null;
+  // What she wears, each on its own slot riding its joint; only the one worn is shown.
+  const wornSlots = new Map<HeroWorn, { slot: number; joint: keyof ReturnType<typeof heroMatrices> }>();
+  for (const kind of ['armor', 'scarf', 'strawhat', 'basket'] as const) {
+    const slot = slots.alloc(true);
+    const { joint, mesh } = heroWornMesh(kind);
+    wornSlots.set(kind, { slot, joint });
+    slots.setParams(slot, 1, 2, 0, 0);
+    slots.setVisible(slot, false);
+    heroPool.pool.put(`worn-${kind}`, 1, mesh, slot);
+  }
+  let worn: HeroWorn | null = null;
   // Placement previews, built once at the origin and moved by their slot.
   const ghostSlots = new Map<IslandGhost['kind'], number>();
   for (const kind of ['campfire', 'firepit', 'bench', 'pot', 'sapling'] as const) {
@@ -837,7 +850,13 @@ export function createIslandView(canvas: HTMLCanvasElement, opts: IslandOptions 
     for (const [name, slot] of heroSlots) {
       const matrix = matrices[name as keyof typeof matrices];
       if (matrix) slots.setMatrix(slot, matrix);
-      if (ghost !== ghostNow) slots.setParams(slot, 1, 1, ghost * 0.62, 0);
+      if (ghost !== ghostNow) slots.setParams(slot, 1, 2, ghost * 0.62, 0);
+    }
+    for (const [kind, { slot, joint }] of wornSlots) {
+      const on = kind === worn;
+      slots.setVisible(slot, on);
+      if (on) slots.setMatrix(slot, matrices[joint] as Mat4);
+      if (ghost !== ghostNow) slots.setParams(slot, 1, 2, ghost * 0.62, 0);
     }
     ghostNow = ghost;
     for (const [tool, slot] of toolSlots) {
@@ -925,6 +944,9 @@ export function createIslandView(canvas: HTMLCanvasElement, opts: IslandOptions 
     },
     setOccluders(ids) {
       blockIds = new Set(ids);
+    },
+    setWorn(next) {
+      worn = next;
     },
     setHeld(tool) {
       held = tool;

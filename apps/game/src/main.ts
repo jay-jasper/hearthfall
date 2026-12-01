@@ -603,7 +603,10 @@ const frame = (now: number): void => {
     moving,
     act: working ? HERO_ACT[working.verb] : null,
     actT: working ? working.t / swingTime(game, working.verb) : 0,
+    time: now / 1000,
   });
+  const body = game.inv.body?.item;
+  view.setWorn(body === 'armor' || body === 'scarf' || body === 'strawhat' || body === 'basket' ? body : null);
   const hand = game.inv.hand?.item;
   view.setHeld(hand === 'axe' || hand === 'pickaxe' || hand === 'torch' || hand === 'spear' ? (hand as HeldTool) : null);
   drawCreatures(dt, now);
