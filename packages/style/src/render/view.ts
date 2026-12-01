@@ -788,16 +788,17 @@ export function createIslandView(canvas: HTMLCanvasElement, opts: IslandOptions 
       const gl = renderer.getContext();
       const px = new Uint8Array(4);
       // Reading a pixel back waits for every command before it (finish() alone may not, on ANGLE).
-      const sync = (): void => {
-        renderer.setRenderTarget(null);
+      // Read from the target just drawn, so the wait covers that pass.
+      const sync = (target: THREE.WebGLRenderTarget | null): void => {
+        renderer.setRenderTarget(target);
         gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
       };
-      const time = (draw: () => void): number => {
+      const time = (draw: () => void, target: THREE.WebGLRenderTarget | null): number => {
         draw();
-        sync();
+        sync(target);
         const t0 = performance.now();
         for (let i = 0; i < n; i++) draw();
-        sync();
+        sync(target);
         return (performance.now() - t0) / n;
       };
       const sceneMs = time(() => {
@@ -805,12 +806,12 @@ export function createIslandView(canvas: HTMLCanvasElement, opts: IslandOptions 
         renderer.clear(true, true, false);
         renderer.render(skyScene, persp);
         renderer.render(world, persp);
-      });
+      }, town.draw);
       const postMs = time(() => {
         renderer.setRenderTarget(null);
         renderer.render(postScene, postCamera);
         renderer.render(effectScene, persp);
-      });
+      }, null);
       return { sceneMs, postMs };
     },
     dispose() {
