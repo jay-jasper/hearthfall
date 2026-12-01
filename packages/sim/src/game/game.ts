@@ -42,11 +42,11 @@ import { TICK } from '../tick';
 import { DAY_SECONDS, partOf } from '../time';
 import { createWorld, columnAt } from '../world/gen';
 import { worldHash } from '../world/hash';
-import { COMBAT, TRAP, duskSpawn, fight, hostileNear, mobById, populate, stagger, stepMobs, type Mob, type MobKind } from './creatures';
+import { COMBAT, TRAP, duskSpawn, fight, hostileNear, mobById, populate, rouse, stagger, stepMobs, unhome, type Mob, type MobKind } from './creatures';
 import { TEMP, WEATHER, falling, seasonOf, skyAt, stepTemp, stepWeather, wornWarmth, type Weather } from './climate';
 import { BIOME, type LootStack, type Prop, type World } from '../world/types';
 
-export type Verb = 'chop' | 'mine' | 'pick' | 'gather' | 'fuel' | 'place' | 'roast' | 'cook' | 'collect' | 'attack';
+export type Verb = 'chop' | 'mine' | 'pick' | 'gather' | 'fuel' | 'place' | 'roast' | 'cook' | 'collect' | 'attack' | 'wreck';
 export type Note =
   | 'needAxe' | 'needPickaxe' | 'bagFull' | 'tooYoung' | 'nothingLeft' | 'cantPlace' | 'needBench'
   | 'missing' | 'later' | 'blocked' | 'noFuel' | 'fireFull' | 'basketFull' | 'bench'
@@ -83,7 +83,8 @@ export type GameEvent =
   | { type: 'season'; season: 'warm' | 'frost' }
   // M5: she lay down on her bedroll, or woke up; a 草绳套 caught something.
   | { type: 'sleep'; asleep: boolean }
-  | { type: 'snared'; id: number; trap: number; kind: MobKind };
+  | { type: 'snared'; id: number; trap: number; kind: MobKind }
+  | { type: 'wrecked'; id: number; kind: 'burrow' | 'nest' };
 
 export type Command =
   | { type: 'interact'; id: number }
@@ -159,14 +160,17 @@ export interface GameInput {
 
 /** Gap between the player's body and the thing being worked. */
 export const REACH = 0.55;
-export const SWING: Record<Verb, number> = { chop: 0.6, mine: 0.7, pick: 0.5, gather: 0.5, fuel: 0.35, place: 0.4, roast: 1.2, cook: 0.8, collect: 0.5, attack: COMBAT.swing };
+export const SWING: Record<Verb, number> = { chop: 0.6, mine: 0.7, pick: 0.5, gather: 0.5, fuel: 0.35, place: 0.4, roast: 1.2, cook: 0.8, collect: 0.5, attack: COMBAT.swing, wreck: 0.7 };
 const SLOWED: ReadonlySet<Verb> = new Set(['chop', 'mine', 'pick', 'gather']);
 
 /** Seconds per swing now: low mood makes gathering slower. */
 export function swingTime(game: Game, verb: Verb): number {
   return SWING[verb] * (SLOWED.has(verb) && game.vitals.mood < LOW_MOOD ? LOW_MOOD_SLOW : 1);
 }
-export const HITS = { big: 5, small: 3, rock: 5 } as const;
+/** Swings to fell, break or (M5) pull down: a burrow is stamped flat in 3, a 丝团巢 torn apart in 6. */
+export const HITS = { big: 5, small: 3, rock: 5, burrow: 3, nest: 6 } as const;
+/** What a torn-down 丝团巢 leaves: its silk. */
+export const NEST_SILK = 3;
 /** Days, all on the sim clock. */
 export const TIMES = { sapling: 1, small: 3, grass: 1, berry: 2, twigs: 1, loose: 1, stump: 2 } as const;
 export const FIRE = {
@@ -255,9 +259,8 @@ export function verbFor(game: Game, prop: Prop): Verb | Note {
     case 'drop':
       return 'pick';
     case 'burrow':
-      return 'burrow';
     case 'nest':
-      return 'nest';
+      return 'wreck';
     case 'trap':
       // Something in it: take it out. Empty: fold it up and take it back.
       return prop.loot?.length ? 'collect' : 'pick';
@@ -289,6 +292,7 @@ export function yieldOf(game: Game, prop: Prop, verb: Verb): [ItemId, number][] 
     return greens ? [['grass', 2], ['greens', 1]] : [['grass', 2]];
   }
   if (verb === 'collect' && prop.dish) return [[prop.dish, 1]];
+  if (verb === 'wreck') return prop.kind === 'nest' ? [['silk', NEST_SILK]] : [];
   if (verb === 'collect' && prop.kind === 'trap') return (prop.loot ?? []).map((s) => [s.item, s.count]);
   return [];
 }
@@ -470,7 +474,7 @@ function apply(game: Game, c: Command, events: GameEvent[]): void {
       const prop = propById(game, c.id);
       if (!prop) return;
       const verb = verbFor(game, prop);
-      if (verb === 'chop' || verb === 'mine' || verb === 'pick' || verb === 'gather' || verb === 'collect') {
+      if (verb === 'chop' || verb === 'mine' || verb === 'pick' || verb === 'gather' || verb === 'collect' || verb === 'wreck') {
         if (!fits(inv, yieldOf(game, prop, verb))) {
           events.push({ type: 'note', note: 'bagFull' });
           return;
@@ -720,6 +724,15 @@ function swing(game: Game, action: Action, prop: Prop, events: GameEvent[]): voi
       if (!inv.hand) game.action = has(game, tool) ? game.action : null;
       return;
     }
+  } else if (verb === 'wreck') {
+    events.push({ type: 'hit', id: prop.id, verb });
+    prop.hits = (prop.hits ?? 0) + 1;
+    // Every blow on a 丝团巢 brings out whatever is curled up inside it, cross.
+    if (prop.kind === 'nest') rouse(game, prop.id);
+    if (prop.hits < (prop.kind === 'nest' ? HITS.nest : HITS.burrow)) {
+      events.push({ type: 'changed', id: prop.id });
+      return;
+    }
   } else {
     events.push({ type: 'hit', id: prop.id, verb });
   }
@@ -758,6 +771,14 @@ function swing(game: Game, action: Action, prop: Prop, events: GameEvent[]): voi
   if (verb === 'collect') {
     delete prop.dish;
     events.push({ type: 'changed', id: prop.id });
+    game.action = null;
+    return;
+  }
+  if (verb === 'wreck') {
+    // Gone for good: no more creatures come from it; the ones that lived there have nowhere to go.
+    remove(game, prop.id);
+    unhome(game, prop.id);
+    events.push({ type: 'removed', id: prop.id }, { type: 'wrecked', id: prop.id, kind: prop.kind as 'burrow' | 'nest' });
     game.action = null;
     return;
   }

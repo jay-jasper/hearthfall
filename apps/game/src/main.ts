@@ -3,6 +3,7 @@ import {
   ITEMS,
   MIST,
   FROST_DAY,
+  HITS,
   MOBS,
   SLEEP,
   falling,
@@ -88,7 +89,7 @@ declare global {
 }
 
 /** The pose each verb borrows: roasting holds food out like feeding a fire, cooking like placing. */
-const HERO_ACT: Record<Verb, HeroAct> = { chop: 'chop', mine: 'mine', pick: 'pick', gather: 'gather', fuel: 'fuel', place: 'place', roast: 'fuel', cook: 'place', collect: 'pick', attack: 'attack' };
+const HERO_ACT: Record<Verb, HeroAct> = { chop: 'chop', mine: 'mine', pick: 'pick', gather: 'gather', fuel: 'fuel', place: 'place', roast: 'fuel', cook: 'place', collect: 'pick', attack: 'attack', wreck: 'chop' };
 
 const PART: Record<DayPart, string> = { day: '白天', dusk: '黄昏', night: '夜晚', dawn: '黎明' };
 const ORDER: DayPart[] = ['day', 'dusk', 'night', 'dawn'];
@@ -115,6 +116,7 @@ const toIsland = (prop: Prop): IslandProp => ({
   ...(prop.kind === 'campfire' || prop.kind === 'firepit' ? { lit: (prop.fuel ?? 0) > 0 } : {}),
   ...(prop.kind === 'pot' ? { pot: prop.dish ? (prop.next !== undefined ? 'cooking' : 'ready') : 'idle' } as const : {}),
   ...(prop.kind === 'trap' && prop.loot?.length ? { sprung: true } : {}),
+  ...((prop.kind === 'nest' || prop.kind === 'burrow') && prop.hits ? { damage: prop.hits / HITS[prop.kind] } : {}),
 });
 
 const view = createIslandView(canvas, {
@@ -560,6 +562,9 @@ const handle = (events: GameEvent[]): void => {
         hud.toast('草绳套套住了一只跳跳兔', 'gain');
         break;
       }
+      case 'wrecked':
+        hud.toast(e.kind === 'nest' ? '丝团巢被拆掉了，夜爬虫没了家' : '兔子洞填平了，兔子们要搬走了', 'gain');
+        break;
       case 'sleep':
         if (e.asleep) hud.toast('小灯铺开睡草席，在火边睡着了……（按 Z 或走动醒来）');
         break;
@@ -769,7 +774,7 @@ const frame = (now: number): void => {
         hud.hint(`${MOB_NAME[mob.kind]}${mood} · ${Math.max(0, Math.ceil(mob.hp))}/${MOBS[mob.kind].hp} — 左键：攻击`, mouse.x, mouse.y);
       } else if (prop) {
         const verb = verbFor(game, prop);
-        const what = verb === 'chop' || verb === 'mine' || verb === 'pick' || verb === 'gather' || verb === 'fuel' || verb === 'collect' ? `左键：${actionHint(prop.kind, verb, prop.stage)}` : NOTE[verb as Note];
+        const what = verb === 'chop' || verb === 'mine' || verb === 'pick' || verb === 'gather' || verb === 'fuel' || verb === 'collect' || verb === 'wreck' ? `左键：${actionHint(prop.kind, verb, prop.stage)}` : NOTE[verb as Note];
         const fuel = prop.kind === 'campfire' || prop.kind === 'firepit' ? ` · 还能烧 ${Math.ceil(prop.fuel ?? 0)} 秒` : '';
         hud.hint(`${NAME[prop.kind]}${prop.stage === 'sapling' ? '苗' : prop.stage === 'small' ? '（小）' : ''}${fuel} — ${what}`, mouse.x, mouse.y);
       } else hud.hint(null);

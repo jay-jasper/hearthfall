@@ -62,6 +62,7 @@ export const VERB: Record<Verb, string> = {
   cook: '下锅',
   collect: '盛出',
   attack: '攻击',
+  wreck: '拆',
 };
 
 export const NAME: Record<PropKind, string> = {
@@ -92,6 +93,8 @@ export function actionHint(kind: PropKind, verb: Verb, stage?: string): string {
   if (verb === 'fuel') return '添柴';
   if (kind === 'clam') return '捡蛤蜊';
   if (kind === 'drop') return '捡回包袱';
+  if (kind === 'burrow' && verb === 'wreck') return '填平兔子洞（兔子会搬走）';
+  if (kind === 'nest' && verb === 'wreck') return '拆掉丝团巢（得丝线；会惊醒里面的夜爬虫！）';
   if (kind === 'trap' && verb === 'collect') return '取下套住的兔子（小肉）';
   if (kind === 'trap') return '收起草绳套';
   if (verb === 'collect') return '盛出做好的菜';

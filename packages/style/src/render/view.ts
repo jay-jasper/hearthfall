@@ -69,6 +69,8 @@ export interface IslandProp {
   pot?: PotState;
   /** M5 草绳套: something caught in it. */
   sprung?: boolean;
+  /** M5 burrows and 丝团巢 being torn down: 0 whole … 1 gone. */
+  damage?: number;
 }
 
 /** M4: a creature to draw this frame. Ones not in the latest list are not drawn. */
@@ -582,9 +584,9 @@ export function createIslandView(canvas: HTMLCanvasElement, opts: IslandOptions 
       case 'drop':
         return dropMesh(prop.x, prop.z, gy);
       case 'burrow':
-        return burrowMesh(prop.x, prop.z, gy, prop.id);
+        return burrowMesh(prop.x, prop.z, gy, prop.id, prop.damage ?? 0);
       case 'nest':
-        return nestMesh(prop.x, prop.z, gy, prop.id);
+        return nestMesh(prop.x, prop.z, gy, prop.id, prop.damage ?? 0);
       case 'trap':
         return trapMesh(prop.x, prop.z, gy, prop.id, prop.sprung === true);
     }

@@ -218,6 +218,38 @@ export function duskSpawn(game: Game, day: number, events?: GameEvent[]): void {
   });
 }
 
+/** M5: a 丝团巢 under attack: its crawlers come out, cross. */
+export function rouse(game: Game, nest: number): void {
+  for (const m of game.mobs) {
+    if (m.home !== nest || m.kind !== 'crawler') continue;
+    m.hidden = false;
+    m.angry = MOBS.crawler.angry;
+    if (m.state === 'hide' || m.state === 'home') setState(m, 'wander');
+  }
+}
+
+/** M5: a home torn down. Its creatures stay where they are, homeless (see `stray`). */
+export function unhome(game: Game, home: number): void {
+  for (const m of game.mobs) {
+    if (m.home !== home) continue;
+    m.home = -1;
+    if (m.hidden) {
+      m.hidden = false;
+      setState(m, m.kind === 'rabbit' ? 'flee' : 'wander');
+    }
+  }
+}
+
+/**
+ * Homeless rabbits and crawlers wander off the map when it is time to be home (rabbits at dusk,
+ * crawlers by day) and she is not near enough to see them go.
+ */
+const STRAY_GONE = 12;
+function stray(game: Game, m: Mob, dark: boolean): boolean {
+  if (m.home >= 0 || m.kind === 'boar' || (m.kind === 'rabbit') !== dark || m.angry > 0) return false;
+  return dist(m.x, m.z, game.world.player.x, game.world.player.z) > STRAY_GONE;
+}
+
 /** Hostile now: what makes her uneasy and what the page outlines in red. */
 export function isHostile(m: Mob): boolean {
   if (m.hidden) return false;
@@ -268,7 +300,13 @@ export function stepMobs(game: Game, events: GameEvent[]): void {
       if (m.t + 1e-9 >= MOBS[m.kind].windup) strike(game, m, events);
       continue;
     }
-    if (far || (n + m.id) % COMBAT.thinkTicks === 0) think(game, m);
+    if (far || (n + m.id) % COMBAT.thinkTicks === 0) {
+      if (stray(game, m, partOf(game.world.time) === 'night' || partOf(game.world.time) === 'dusk')) {
+        game.mobs.splice(game.mobs.indexOf(m), 1);
+        continue;
+      }
+      think(game, m);
+    }
     const ox = m.x;
     const oz = m.z;
     walk(game, m, dt);
@@ -374,7 +412,7 @@ function think(game: Game, m: Mob): void {
   const cross =
     m.kind === 'boar'
       ? m.angry > 0
-      : dark || m.angry > 0 || dist(p.x, p.z, m.hx, m.hz) < COMBAT.nestAggro;
+      : dark || m.angry > 0 || (m.home >= 0 && dist(p.x, p.z, m.hx, m.hz) < COMBAT.nestAggro);
   const sense = m.kind === 'boar' ? 20 : part === 'night' ? def.sense + 2 : def.sense;
   const leash = m.kind === 'crawler' ? dist(m.x, m.z, m.hx, m.hz) < 24 || part === 'night' : true;
   if (alive && cross && pd < sense && leash) {

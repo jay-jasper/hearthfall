@@ -25,6 +25,7 @@ export type { Inventory, Stack } from './inventory/inventory';
 export {
   FIRE,
   HITS,
+  NEST_SILK,
   PLACE_RADIUS,
   REACH,
   SWING,

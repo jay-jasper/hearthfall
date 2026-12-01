@@ -166,11 +166,13 @@ export function creatureMesh(kind: CreatureKind): MeshData {
 }
 
 /** A 跳跳兔 burrow: a little mound of turned earth round a dark hole. */
-export function burrowMesh(x: number, z: number, groundY: number, id = 0): MeshData {
+export function burrowMesh(x: number, z: number, groundY: number, id = 0, damage = 0): MeshData {
   const b = new MeshBuilder({ ink: 'burrow' });
   b.at(translation(x, groundY, z), () => {
     b.setSway(0);
     b.rotateY(u(id, 'burrow') * Math.PI * 2);
+    // Stamped down: lower and wider with each blow.
+    b.scale(1 + damage * 0.2, 1 - damage * 0.6, 1 + damage * 0.2);
     // A low mound of turned earth, heaped higher behind the hole, a few clods and pebbles round it.
     blob(b, 0, 0.0, -0.08, 0.42, 0.13, 0.36, { color: '#9a7d5c', pattern: PATTERN.dirt, ink: 'burrow-mound', segments: 14 });
     for (let i = 0; i < 9; i++) {
@@ -187,11 +189,14 @@ export function burrowMesh(x: number, z: number, groundY: number, id = 0): MeshD
 }
 
 /** A 丝团巢: a pale tangle of silk heaped round a stump, wisps tying it to the ground, a dark mouth. */
-export function nestMesh(x: number, z: number, groundY: number, id = 0): MeshData {
+export function nestMesh(x: number, z: number, groundY: number, id = 0, damage = 0): MeshData {
   const b = new MeshBuilder({ ink: 'nest' });
   b.at(translation(x, groundY, z), () => {
     b.setSway(0);
     b.rotateY(u(id, 'nest') * Math.PI * 2);
+    // Torn at: it sags and slumps with each blow.
+    b.rotateZ(damage * 0.25);
+    b.scale(1 + damage * 0.15, 1 - damage * 0.5, 1 + damage * 0.1);
     const puffs: [number, number, number, number][] = [
       [0, 0.3, 0, 0.42], [0.18, 0.55, 0.05, 0.3], [-0.16, 0.6, -0.04, 0.28], [0.02, 0.82, 0.02, 0.22],
       [0.24, 0.22, -0.18, 0.22], [-0.26, 0.2, 0.15, 0.24], [0.05, 0.98, -0.02, 0.12],
