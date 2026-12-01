@@ -28,6 +28,8 @@ const COL = {
 const INK = { grass: 11, sand: 12, earth: 13, rock: 14, water: 15, rockTop: 16, leaf: 17, trunk: 18, grassTuft: 11, flower: 21 };
 // Paired with composite.ts: blades keep a soft outer contour without interior crease strokes.
 const SOFT_GRASS_INK = 65533;
+/** Petals: never inked, on either side of their border (see `petal()` in the composite shader). */
+const PETAL_INK = 65532;
 const mixRgb = (a: readonly [number, number, number], b: readonly [number, number, number], t: number): [number, number, number] => [
   Math.round(a[0] + (b[0] - a[0]) * t),
   Math.round(a[1] + (b[1] - a[1]) * t),
@@ -214,7 +216,8 @@ function blade(e: Emit, x: number, y: number, z: number, height: number, width: 
 }
 
 function blossom(e: Emit, x: number, y: number, z: number, size: number): void {
-  const white: readonly [number, number, number] = [250, 247, 232];
+  // Petals: soft-inked (no outline, no id edge) and near-unshaded so they stay white/cream at dusk.
+  const white: readonly [number, number, number] = [255, 252, 240];
   const center: [number, number, number] = [x, y, z];
   for (let i = 0; i < 5; i++) {
     const a = (i / 5) * Math.PI * 2;
@@ -224,8 +227,8 @@ function blossom(e: Emit, x: number, y: number, z: number, size: number): void {
     const innerR: [number, number, number] = [x + Math.cos(a1) * size * 0.18, y + 0.004, z + Math.sin(a1) * size * 0.18];
     const outerR: [number, number, number] = [x + Math.cos(a1) * size, y, z + Math.sin(a1) * size];
     const outerL: [number, number, number] = [x + Math.cos(a0) * size, y, z + Math.sin(a0) * size];
-    quad(e, innerL, innerR, outerR, outerL, [0, 1, 0], white, PATTERN.plaster, INK.flower);
-    quad(e, innerL, outerL, outerR, innerR, [0, -1, 0], white, PATTERN.plaster, INK.flower);
+    quad(e, innerL, innerR, outerR, outerL, [0, 1, 0], white, PATTERN.glow, PETAL_INK);
+    quad(e, innerL, outerL, outerR, innerR, [0, -1, 0], white, PATTERN.glow, PETAL_INK);
   }
   const yellow: readonly [number, number, number] = [232, 182, 83];
   for (let i = 0; i < 6; i++) {
@@ -233,7 +236,7 @@ function blossom(e: Emit, x: number, y: number, z: number, size: number): void {
     const b = ((i + 1) / 6) * Math.PI * 2;
     const p: [number, number, number] = [x + Math.cos(a) * size * 0.2, y + 0.006, z + Math.sin(a) * size * 0.2];
     const q: [number, number, number] = [x + Math.cos(b) * size * 0.2, y + 0.006, z + Math.sin(b) * size * 0.2];
-    triangle(e, center, q, p, [0, 1, 0], yellow, PATTERN.glow, INK.flower);
+    triangle(e, center, q, p, [0, 1, 0], yellow, PATTERN.glow, PETAL_INK);
   }
 }
 
@@ -264,7 +267,7 @@ function tuft(e: Emit, x: number, y: number, z: number, seed: number, flowers = 
     const n = 2 + (hash(seed, 78) % 2);
     for (let k = 0; k < n; k++) {
       const a = fan + (k / n) * Math.PI * 2 + 0.4;
-      blossom(e, x + Math.sin(a) * 0.13, y + 0.4 + k * 0.05, z + Math.cos(a) * 0.13, 0.06);
+      blossom(e, x + Math.sin(a) * 0.13, y + 0.4 + k * 0.05, z + Math.cos(a) * 0.13, 0.075);
     }
   }
   return top;
