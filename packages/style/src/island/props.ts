@@ -1,7 +1,7 @@
 // Original, code-drawn island props. Rounded profiles, small colour shifts, and shared
 // ink groups make the forms read like layered paint without adding draw calls.
 
-import { translation } from '@/core/mat4';
+import { translation, type Vec3 } from '@/core/mat4';
 import { hash } from '@/core/rand';
 import { MeshBuilder, mergeMeshes, PATTERN, type MeshData } from '@/gen/mesh';
 import { PALETTE } from '@/style/palette';
@@ -258,6 +258,13 @@ function boulder(b: MeshBuilder, x: number, y: number, z: number, rx: number, ry
     const m = mossAt[i]![j % segs]!;
     return mixRgb(base, mossCols[(i + j) % 3]!, m);
   };
+  // Smooth normals, from the ellipsoid the stone was pushed out of: the facets keep their silhouette
+  // (a stone is still chipped) but the light and the creases' ink run over them as over a pebble.
+  const nrm = (q: readonly [number, number, number]): Vec3 => {
+    const v: [number, number, number] = [(q[0] - x) / (rx * rx), (q[1] - y) / (ry * ry), (q[2] - z) / (rz * rz)];
+    const l = Math.hypot(v[0], v[1], v[2]) || 1;
+    return [v[0] / l, v[1] / l, v[2] / l];
+  };
   for (let i = 0; i < rings; i++) {
     for (let j = 0; j < segs; j++) {
       const j1 = (j + 1) % segs;
@@ -268,11 +275,11 @@ function boulder(b: MeshBuilder, x: number, y: number, z: number, rx: number, ry
       const cols = [colorOf(i, j, f), colorOf(i, j1, f), colorOf(i + 1, j1, f), colorOf(i + 1, j, f)];
       // Wound so the face looks outwards; split along alternating diagonals for an irregular cut.
       if ((i + j) % 2 === 0) {
-        b.tri(a, c, bb, { colors: [cols[0]!, cols[2]!, cols[1]!] });
-        b.tri(a, d, c, { colors: [cols[0]!, cols[3]!, cols[2]!] });
+        b.tri(a, c, bb, { colors: [cols[0]!, cols[2]!, cols[1]!], normals: [nrm(a), nrm(c), nrm(bb)] });
+        b.tri(a, d, c, { colors: [cols[0]!, cols[3]!, cols[2]!], normals: [nrm(a), nrm(d), nrm(c)] });
       } else {
-        b.tri(a, d, bb, { colors: [cols[0]!, cols[3]!, cols[1]!] });
-        b.tri(bb, d, c, { colors: [cols[1]!, cols[3]!, cols[2]!] });
+        b.tri(a, d, bb, { colors: [cols[0]!, cols[3]!, cols[1]!], normals: [nrm(a), nrm(d), nrm(bb)] });
+        b.tri(bb, d, c, { colors: [cols[1]!, cols[3]!, cols[2]!], normals: [nrm(bb), nrm(d), nrm(c)] });
       }
     }
   }

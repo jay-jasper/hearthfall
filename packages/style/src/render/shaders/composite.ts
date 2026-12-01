@@ -253,6 +253,8 @@ vec4 n3(vec3 p){
 // surface within two pixels: both sides of a line, and the line itself, share one point. Its scale
 // follows the zoom in powers of two, blended (as the hatching's spacing is), so the wobble stays
 // about five pixels long at every zoom and nothing jumps while zooming.
+vec3 gPenP = vec3(0.0);
+float gPenS = 1.0;
 vec4 penAt(vec2 uv, float t){
   vec2 r = 2.0 * uPR / uOut;
   float d = texture(tDepth, uv).x;
@@ -272,6 +274,7 @@ vec4 penAt(vec2 uv, float t){
   float lod = log2(max(uCss, 1e-3));
 #endif
   float o = floor(lod), fr = lod - o, s = exp2(o);
+  gPenP = p; gPenS = s;
   // Each pair of octaves spans a factor of two on the page around the pen's own scale: about five
   // pixels for the wobble (0.21 a pixel) and a few dozen for weight and density (0.04).
   // The finer octave of one zoom is the coarser of the next, offset and all, so there is no seam.
@@ -375,6 +378,27 @@ float edge(vec2 uv, float thick){
 #endif
 }
 
+// The world point under a pixel, and the width of a CSS pixel there (world units).
+vec3 worldAt(vec2 uv, out float pxw){
+  float d = texture(tDepth, uv).x;
+  vec2 ndc = uv * 2.0 - 1.0;
+#ifdef PERSP
+  float z = linZ(d);
+  pxw = z / max(uFocal, 1e-3);
+  return uEye + (uForward + uRight * ndc.x + uUp * ndc.y) * z;
+#else
+  pxw = 1.0 / max(uCss, 1e-3);
+  return uEye + uRight * ndc.x + uUp * ndc.y + uForward * (uNear + d * uDepthRange);
+#endif
+}
+// A noise octave of frequency f (per world unit), faded out before it is finer than about four
+// pixels, so the far drawing keeps the large washes and never shimmers.
+float wOct(vec3 p, float f, float pxw, int ch){
+  vec4 n = n3(p * f + 0.37 * f);
+  float v = ch == 0 ? n.x : ch == 1 ? n.y : ch == 2 ? n.z : n.w;
+  return (v - 0.5) * (1.0 - smoothstep(0.06, 0.25, f * pxw));
+}
+
 void main(){
   vec2 fc = gl_FragCoord.xy / uPR;     // CSS pixels, so grain and wobble do not depend on the pixel ratio
   vec2 fw = fc - uOrigin;              // ... and these follow the world when the view pans
@@ -409,7 +433,7 @@ void main(){
   }
 #endif
 #ifndef INK_TEX
-  float weight = mix(1.0, 0.72 + 0.56 * pen.z, steady);
+  float weight = mix(1.0, 0.6 + 0.85 * pen.z * pen.z + 0.1 * pen.z, steady);
   float e = edge(vUv + pen.xy * uWobble * uPR / uOut, thick * weight);
 #else
   float e = texture(tInk, vUv).r;
@@ -445,6 +469,62 @@ void main(){
   g *= mix(uShadeTint, uTint, smoothstep(-0.15, 0.35, facing));
   g = mix(vec3(dot(g, LUM)), g, uSat) + uLift;
   g = mix(g, col, glow);
+#ifndef INK_TEX
+  // Watercolour: the flat wash of each material is broken up as paint on wet paper would be.
+  // Everything here multiplies the graded colour by about one, so no grade gets darker or brighter
+  // overall: dusk stays clean, the noon page does not blow out.
+  if (bg < 0.5) {
+    float pxw;
+    vec3 wp = worldAt(vUv, pxw);
+    float lum0 = dot(g, LUM);
+    // Soft id 65534 (小灯's face and hair cap) takes only half of it: a mottled cheek reads as dirt.
+    float face = softInk(sid) * (1.0 - step(0.5, abs(sid.w * 255.0 - 254.0)));
+    float amt = (1.0 - glow) * (1.0 - 0.6 * face);
+    // Regions: a slow drift of hue, warmer here and greener there, a wash laid on in several sittings.
+    // Along two axes only, warm to cool and yellow-green to blue-green, so no region turns grey.
+    vec2 reg = n3(wp * 0.06 + 13.0).xy - 0.5;
+    g *= 1.0 + (reg.x * vec3(0.12, 0.02, -0.1) + reg.y * vec3(-0.06, 0.07, 0.02)) * amt;
+    // Blooms: pigment pooled in blotches of a few hand-widths, and smaller ones inside them.
+    float bloom = wOct(wp, 0.55, pxw, 3) * 0.6 + wOct(wp, 1.7, pxw, 3) * 0.4;
+    // Brush direction: long soft streaks laid across the slope (along x and z, short across y).
+    vec3 bp = vec3(wp.x * 0.9 + wp.z * 0.35, wp.y * 5.0, (wp.z - wp.x * 0.4) * 0.9);
+    float stroke = wOct(bp, 1.1, pxw * 3.0, 1);
+    float wash = bloom * 0.34 + stroke * 0.16;
+    // Granulation: the pigment settles in the paper's tooth, more in the deep washes than the pale.
+    float tooth = h1(floor(fc * 0.7)) * 0.5 + n2(fc * 0.37) * 0.5 - 0.5;
+    float gran = tooth * mix(0.15, 0.06, smoothstep(0.15, 0.7, lum0));
+    // The wet edge: where a wash meets another, its pigment dries into a darker rim just inside,
+    // and a little of the neighbour's colour runs over. A ring of four taps, three pixels out,
+    // the radius wandering with the world so the rim is never an even band.
+    float rad = (2.5 + 2.5 * n3(wp * 2.3 + 5.0).x) * uPR;
+    vec2 rr = rad / uOut;
+    float rim = 0.0;
+    vec3 bleed = vec3(0.0);
+    for (int i = 0; i < 4; i++) {
+      float a = float(i) * 1.5708 + 0.6;
+      vec2 o = vec2(cos(a), sin(a)) * rr;
+      vec4 si = texture(tId, vUv + o);
+      float other = step(0.5 / 255.0, abs(si.z - sid.z) + abs(si.w - sid.w)) * step(0.5 / 255.0, si.z + si.w);
+      float soft = softInk(si) * softInk(sid);
+      rim += other * (1.0 - 0.7 * soft);
+      bleed += texture(tColor, vUv + o * 0.6).rgb * other;
+    }
+    rim *= 0.25;
+    float wet = rim * (0.6 + 0.8 * n3(wp * 1.3 + 2.0).y) * amt;
+    vec3 g0 = g;
+    g *= 1.0 + (wash + gran) * amt;
+    // where the pigment pooled it is richer, not greyer: a dark bloom gains a little chroma
+    float l1 = dot(g, LUM);
+    g = mix(vec3(l1), g, 1.0 - clamp(wash * amt, -0.3, 0.3) * 0.9);
+    // the rim: darker and a touch richer, as dried pigment is
+    g = mix(g, g * g / max(lum0, 0.05) * 0.92, clamp(wet * 0.55, 0.0, 0.45));
+    // the run: the neighbour's (ungraded) colour shifted to this pixel's light, lightly
+    vec3 nb = bleed / max(1.0, rim * 4.0);
+    nb = nb * (lum0 / max(dot(nb, LUM), 0.05));
+    g = mix(g, clamp(nb, 0.0, 1.2), clamp(wet * 0.22, 0.0, 0.18) * step(0.001, rim));
+    g = max(g, g0 * 0.6);
+  }
+#endif
   if (uGlow > 0.01 && uHalo > 0.0) {
     // A warm halo round anything lit: two rings of taps on the glow channel.
     float h = 0.0;
@@ -574,6 +654,12 @@ void main(){
   }
 #endif
   float dens = mix(1.0, 0.8 + 0.2 * pen.w, steady);
+#ifndef INK_TEX
+  // The pen lifts now and then: short gaps, read along the world like its wobble, so a gap stays
+  // put on the thing drawn. Never quite to nothing, and rarer on the thick outlines.
+  float lift = n3(gPenP * gPenS * 0.13 + 71.0).x;
+  dens *= mix(1.0, mix(0.15, 1.0, smoothstep(0.2, 0.3, lift)), steady);
+#endif
   dens *= 1.0 - 0.55 * clamp(mist, 0.0, 1.0);
   // Seasons: a small light glowing is not swallowed by its own outline.
   if (uFestive > 0.0) dens *= 1.0 - glow * uFestive * 0.6;
