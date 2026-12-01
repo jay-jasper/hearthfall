@@ -298,6 +298,9 @@ vec3 decN(vec4 s){ vec2 xy = s.xy * 2.0 - 1.0; return vec3(xy, sqrt(max(0.0, 1.0
 // The last few 16-bit ink IDs are reserved for soft-painted surfaces (hero face/hair, grass).
 // Keep their outer silhouettes, but skip internal clump seams and normal creases.
 float softInk(vec4 s){ return step(0.999, s.z) * step(0.98, s.w); }
+// Ink id 15: the island's water. The sea swells (shaders/ocean.ts), so one crest can hide the trough
+// behind it: that is the sea in front of the sea, not an outline, and draws no line.
+float waterId(vec4 s){ return (1.0 - step(0.5 / 255.0, s.z)) * (1.0 - step(0.5, abs(s.w * 255.0 - 15.0))); }
 // 65532: tiny painted petals (the island's white flowers). No pen touches them or their border, from
 // either side: a line round a flower a few pixels wide turns it into a dark speck.
 float petal(vec4 s){ return step(0.999, s.z) * (1.0 - step(0.5, abs(s.w * 255.0 - 252.0))); }
@@ -369,7 +372,8 @@ float depthEdgeAt(vec2 uv, vec2 px){
   // a full outline on it reads as a dark scrap. Its own pixels skip the silhouette; the ground side
   // of the jump still draws a fine line round the clump.
   float blade = softInk(s0) * (1.0 - step(0.5, abs(s0.w * 255.0 - 253.0)));
-  return smoothstep(uDepthT, uDepthT * 2.0, jump) * drawn * WEIGHTS.x * (1.0 - allSoft) * (1.0 - 0.85 * blade) * (1.0 - nearPetal(s0, sa, sb, sc, sd)) * (1.0 - 0.6 * nearBlade(s0, sa, sb, sc, sd)) * (1.0 - 0.6 * nearHair(s0, sa, sb, sc, sd));
+  float sea = waterId(s0) * waterId(sa) * waterId(sb) * waterId(sc) * waterId(sd);
+  return smoothstep(uDepthT, uDepthT * 2.0, jump) * (1.0 - sea) * drawn * WEIGHTS.x * (1.0 - allSoft) * (1.0 - 0.85 * blade) * (1.0 - nearPetal(s0, sa, sb, sc, sd)) * (1.0 - 0.6 * nearBlade(s0, sa, sb, sc, sd)) * (1.0 - 0.6 * nearHair(s0, sa, sb, sc, sd));
 }
 
 // Four rotated sub-samples, a pixel's width apart: cheap anti-aliasing for the ink. With fewer (there

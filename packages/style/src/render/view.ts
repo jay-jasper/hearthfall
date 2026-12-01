@@ -31,6 +31,7 @@ import { SLOT_WIDTH, SlotTable } from './slots';
 import { compositeFragment, screenVertex, skyFragment } from './shaders/composite';
 import { heightFragment, heightVertex, shadeFragment } from './shaders/ground';
 import { surfaceFragment, surfaceVertex } from './shaders/surface';
+import { OCEAN_LIGHT } from './shaders/ocean';
 import { effectVertex, flameFragment, haloFragment, particlesFragment, particlesVertex } from './shaders/fire-effects';
 
 const LIGHT = (() => {
@@ -337,6 +338,10 @@ export function createIslandView(canvas: HTMLCanvasElement, opts: IslandOptions 
     uStoneKeep: { value: new THREE.Vector3(1, 1, 1) },
     uStoneShade: { value: new THREE.Vector3(1, 1, 1) },
     uSeaY: { value: dims.seaY },
+    uSwell: { value: 1 },
+    uSkyTint: { value: new THREE.Vector3(...OCEAN_LIGHT.day.sky) },
+    uGlintDir: { value: new THREE.Vector3(...OCEAN_LIGHT.day.glintDir) },
+    uGlintCol: { value: new THREE.Vector3(...OCEAN_LIGHT.day.glintCol) },
     uWhite: v3(),
     uTimber: v3(),
     uLamp: v3(),
@@ -1187,6 +1192,13 @@ export function createIslandView(canvas: HTMLCanvasElement, opts: IslandOptions 
       const low = Math.min(grade.tint[0], grade.tint[1], grade.tint[2]);
       const keep = (channel: number): number => 1 + warm * ((low / Math.max(1e-3, grade.tint[channel]!)) ** (LOOK.seaKeep * 2.2) - 1);
       su.uSeaKeep.value.set(keep(0) * grade.sea, keep(1) * grade.sea, keep(2) * grade.sea);
+      {
+        // The sea mirrors the hour's sky and glints with its sun or moon (shaders/ocean.ts).
+        const o = OCEAN_LIGHT[timeSignal.part];
+        su.uSkyTint.value.set(...o.sky);
+        su.uGlintDir.value.set(...o.glintDir);
+        su.uGlintCol.value.set(...o.glintCol);
+      }
       // Stone through a dusk: the rose light, the violet shade and the violet lift together turn a grey
       // lilac. Bare rock is pre-tinted, one factor for its lit faces and one for its shaded ones, so
       // that graded (times the light or the shade, plus the lift) it lands on a warm grey.

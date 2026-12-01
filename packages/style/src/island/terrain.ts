@@ -522,11 +522,12 @@ export function chunkMesh(
     const len = Math.hypot(dx, 1, dz);
     return [-dx / len, 1 / len, -dz / len];
   };
-  const smoothQuad = (points: readonly [number, number, number][], normals: readonly [number, number, number][], color: readonly [number, number, number], pattern: number, ink: number, edges: readonly number[] = [EDGE_FAR, EDGE_FAR, EDGE_FAR, EDGE_FAR]): void => {
+  const smoothQuad = (points: readonly [number, number, number][], normals: readonly [number, number, number][], color: readonly [number, number, number], pattern: number, ink: number, edges: readonly number[] = [EDGE_FAR, EDGE_FAR, EDGE_FAR, EDGE_FAR], sways: readonly number[] = [0, 0, 0, 0]): void => {
     const p = [points[0]!, points[1]!, points[2]!, points[0]!, points[2]!, points[3]!];
     const n = [normals[0]!, normals[1]!, normals[2]!, normals[0]!, normals[2]!, normals[3]!];
     const edge = [edges[0], edges[1], edges[2], edges[0], edges[2], edges[3]];
-    for (let i = 0; i < 6; i++) vert(e, p[i]![0], p[i]![1], p[i]![2], n[i]![0], n[i]![1], n[i]![2], color, pattern, ink, 0, edge[i]!);
+    const sway = [sways[0], sways[1], sways[2], sways[0], sways[2], sways[3]];
+    for (let i = 0; i < 6; i++) vert(e, p[i]![0], p[i]![1], p[i]![2], n[i]![0], n[i]![1], n[i]![2], color, pattern, ink, sway[i]!, edge[i]!);
   };
   const shoreLevel = 0.48;
   const smooth01 = (a: number, b: number, x: number): number => {
@@ -599,6 +600,30 @@ export function chunkMesh(
       }
     }
   };
+  // Coast cells are cut finer (4×4) than the open sea, so their edges meet the sea's 1×1 quads in
+  // T-junctions: if both sides rose with the swell, cracks would open there. The swell (shaders/ocean.ts)
+  // is therefore only on open-sea corners whose four cells are all plain open sea, and dies to nothing
+  // before it reaches a cut cell; it is carried as a negative sway (the sea never sways in the wind).
+  const refinedAt = (x: number, z: number): boolean => {
+    const fieldSamples = [coastSampleAt(x, z + 1), coastSampleAt(x + 1, z + 1), coastSampleAt(x + 1, z), coastSampleAt(x, z), coastSampleAt(x + 0.5, z + 0.5)];
+    const minLand = Math.min(...fieldSamples.map((v) => v.land));
+    const maxLand = Math.max(...fieldSamples.map((v) => v.land));
+    const minBeach = Math.min(...fieldSamples.map((v) => v.beach));
+    const maxBeach = Math.max(...fieldSamples.map((v) => v.beach));
+    return (minLand < 0.985 && maxLand > 0.015) || (minBeach < 0.965 && maxBeach > 0.035);
+  };
+  const openCache = new Map<number, boolean>();
+  const openSeaAt = (x: number, z: number): boolean => {
+    const key = (x + 1) + (z + 1) * (dims.sizeX + 2);
+    let v = openCache.get(key);
+    if (v === undefined) {
+      v = at(heights, dims, x, z) === 0 && !refinedAt(x, z);
+      openCache.set(key, v);
+    }
+    return v;
+  };
+  const swellAtCorner = (gx: number, gz: number, edge: number): number =>
+    openSeaAt(gx - 1, gz - 1) && openSeaAt(gx, gz - 1) && openSeaAt(gx - 1, gz) && openSeaAt(gx, gz) ? -smooth01(0.55, 2.3, edge) : 0;
   const tuftCells = new Set((tufts ?? []).map((t) => Math.floor(t.x) + Math.floor(t.z) * dims.sizeX));
   for (let z = rect.z0; z <= rect.z1; z++) {
     for (let x = rect.x0; x <= rect.x1; x++) {
@@ -612,6 +637,7 @@ export function chunkMesh(
       const minBeach = Math.min(...fieldSamples.map((v) => v.beach));
       const maxBeach = Math.max(...fieldSamples.map((v) => v.beach));
       const refine = (minLand < 0.985 && maxLand > 0.015) || (minBeach < 0.965 && maxBeach > 0.035);
+      openCache.set((x + 1) + (z + 1) * (dims.sizeX + 2), h === 0 && !refine);
 
       if (refine) {
         const divisions = 4;
@@ -638,6 +664,7 @@ export function chunkMesh(
           PATTERN.water,
           INK.water,
           [waterDistanceAt(p0), waterDistanceAt(p1), waterDistanceAt(p2), waterDistanceAt(p3)],
+          [swellAtCorner(x, z + 1, waterDistanceAt(p0)), swellAtCorner(x + 1, z + 1, waterDistanceAt(p1)), swellAtCorner(x + 1, z, waterDistanceAt(p2)), swellAtCorner(x, z, waterDistanceAt(p3))],
         );
         grow(a[0], seaY, a[2]);
         grow(c[0], seaY, c[2]);

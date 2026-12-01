@@ -22,6 +22,7 @@
 // line to docs/swarm/ART.md.
 
 import { SEASON_FRAGMENT, SEASON_VERTEX } from './season';
+import { OCEAN_NORMAL, OCEAN_SWELL } from './ocean';
 
 export const NOISE = /* glsl */ `
 float h1(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
@@ -55,6 +56,10 @@ uniform float uZStep;     // the coplanar tie-break: one level, in clip-space de
 uniform vec3 uZOrigin;    // depth, worked out near the numbers it works on: the camera's target ...
 uniform vec3 uZAxis;      // ... and the way it looks, over half the depth range
 uniform float uBulbCss;   // Seasons: CSS pixels per world unit, for the bulbs' least size
+uniform float uSeaY;      // the waterline
+uniform float uSwell;     // the sea's swell, 0 (glass) to 1
+uniform vec2 uMapHalf;
+uniform float uSlab;
 #ifdef PERSP
 uniform float uFocal;     // fly mode: CSS pixels per world unit at a distance of one
 #endif
@@ -64,6 +69,7 @@ out vec3 vN;
 out vec3 vVN;
 out vec3 vCol;
 out float vEdge;
+out float vSwell;   // how much the open sea swells here (shaders/ocean.ts), 0 at any cut coast cell
 flat out vec4 vParams;
 flat out float vPat;
 flat out vec2 vId;
@@ -78,6 +84,17 @@ flat out float vTie;
 
 ${SEASON_VERTEX}
 ${COLOR}
+${OCEAN_SWELL}
+
+// How much the open sea swells here: none at the shore (the coast meets still water) or near the map's
+// edge (where the far wash, drawn flat, takes over). The same in both shaders.
+// The terrain carries the shore's share as a negative sway (island/terrain.ts: none on or next to a cut
+// coast cell, so no crack opens at their T-junctions); the map's edge is faded here.
+float swellFade(vec2 xz, float own){
+  vec2 q = abs(xz - uMapHalf) - (uMapHalf - vec2(uSlab));
+  float out_ = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - uSlab;
+  return own * (1.0 - smoothstep(-9.0, -2.5, out_)) * uSwell;
+}
 
 void main(){
   vec3 p = position;
@@ -144,6 +161,14 @@ void main(){
     p.y -= st * sway * uSway * 0.15 * (0.5 + 0.5 * sin(ph));
   }
 
+  // The open sea rises and falls (shaders/ocean.ts). Only the chunk's own water at the sea's level (not a
+  // pond or a river, not a moving thing): the normal stays flat for the pen, the fragment works its own.
+  vSwell = 0.0;
+  if (s == 0 && abs(pat - 11.0) < 0.5 && normal.w < 0.0) {
+    vSwell = swellFade(p.xz, -normal.w);
+    if (vSwell > 0.0) p += oceanSwell(p.xz, uTime, vSwell);
+  }
+
   vW = p;
   vN = n;
   vVN = mat3(viewMatrix) * n;
@@ -186,6 +211,7 @@ in vec3 vN;
 in vec3 vVN;
 in vec3 vCol;
 in float vEdge;
+in float vSwell;
 flat in vec4 vParams;
 flat in float vPat;
 flat in vec2 vId;
@@ -227,6 +253,10 @@ uniform vec3 uSeaKeep;    // multiplies the sea: undoes most of a warm tint's pu
 uniform vec3 uStoneKeep;  // multiplies bare rock: a warm grey, not lilac, through a dusk (view.ts)
 uniform vec3 uStoneShade; // ... the same on its faces turned from the light
 uniform float uSeaY;      // the waterline
+uniform float uSwell;
+uniform vec3 uSkyTint;    // the sky the sea mirrors, by the hour (linear, before the grade)
+uniform vec3 uGlintDir;   // toward the sun (or the moon) for the glints
+uniform vec3 uGlintCol;
 uniform vec3 uWhite;
 uniform vec3 uTimber;
 uniform vec3 uLamp;
@@ -260,6 +290,7 @@ layout(location = 1) out vec4 oId;
 
 ${NOISE}
 ${COLOR}
+${OCEAN_NORMAL}
 
 // The scale of the page at this fragment. The orbit camera has one for the whole picture; the fly
 // camera's falls off with distance, so patterns, hatching and fading follow each surface's own size on screen.
@@ -652,6 +683,35 @@ void main(){
     c = mix(c, uShallow, (1.0 - smoothstep(0.0, mix(0.62, 0.2, inRiver), sd)) * 0.7);
     c = mix(c, uShallow, fan * 0.45 * (0.8 + 0.2 * n2(vW.xz * 1.4)));
     c *= uSeaKeep;       // the sea keeps its blue through a warm dusk (index.ts)
+    // ── the swell (shaders/ocean.ts): a normal per pixel from the waves, a little noise on it, then
+    //    painted: soft pools of light and shade, the sky in it at a glance, glints, foam on the crests.
+    vec3 wn = vec3(0.0, 1.0, 0.0);
+    float crest = 0.0;
+    float swell = pat == 11 ? vSwell : 0.0;
+    vec3 eyeV = normalize(uZOrigin - vW);
+    if (swell > 0.0) {
+      vec4 on = oceanNormal(vW.xz, uTime, swell);
+      crest = on.w;
+      // A breath of finer ripple: the slope of a drifting noise (seen up close only).
+      vec2 rq = vW.xz * 3.1 + vec2(uTime * 0.21, -uTime * 0.13);
+      float r0 = n2(rq), rx = n2(rq + vec2(0.07, 0.0)), rz = n2(rq + vec2(0.0, 0.07));
+      vec2 rip = vec2(rx - r0, rz - r0) / 0.07 * 0.035 * fade(0.16) * swell;
+      // Painted, not measured: the slopes are drawn about twice as steep as the waves are.
+      wn = normalize(vec3((on.x - rip.x) * 2.2, on.y, (on.z - rip.y) * 2.2));
+      float lit = dot(wn, uLight);
+      // Soft pools, not a smooth gradient: the light is laid in two washes with feathered edges.
+      float pool = smoothstep(0.86, 0.93, lit) - (1.0 - smoothstep(0.66, 0.78, lit));
+      c *= 1.0 + 0.055 * pool;
+      // The far side of a swell and its trough take on the deep colour.
+      c = mix(c, uSeaDeep * uSeaKeep, smoothstep(0.0, -0.07, vW.y - uSeaY) * 0.22 * swell);
+      // The sky in the water, more as the eye skims it (Fresnel), broken into soft streaks.
+      float fres = pow(1.0 - clamp(dot(wn, eyeV), 0.0, 1.0), 4.0);
+      float streak = 0.75 + 0.25 * n2(vec2(dot(vW.xz, uCamRight.xz) * 0.35, uTime * 0.05));
+      // (Partly kept from the hour's warm grade, as the sea's own blue is: a dusk sea reads blue-violet
+      // with the sky's warmth on it, not a muddy rose.)
+      vec3 sky = uSkyTint * mix(vec3(1.0), uSeaKeep, 0.65);
+      c = mix(c, sky, clamp(fres * 0.7 * streak, 0.0, 0.32) * swell);
+    }
     // Wave marks lie level on the page whichever way the island is turned, each at its own place on
     // the water (waveMarks), so turning the view turns no mark out of its place.
     vec2 r2 = normalize(uCamRight.xz);
@@ -673,6 +733,19 @@ void main(){
       c = mix(c, uFoam, clamp(fm, 0.0, 1.0) * 0.8 * wet);
       // and the water catches the light down the middle of the channel
       c = mix(c, uShallow, smoothstep(0.35, 0.75, sd) * inRiver * 0.16 * (0.6 + 0.4 * n2(vW.xz * 0.9 - flow * uTime * 0.1)));
+    }
+    if (swell > 0.0) {
+      // Foam where the crests crowd together, in broken dabs that ride the swell.
+      float dab = n2(vW.xz * 1.7 + vec2(uTime * 0.11, 0.0)) * 0.6 + n2(vW.xz * 4.3 - uTime * 0.07) * 0.4;
+      float foam = smoothstep(0.52, 0.8, crest + (dab - 0.5) * 0.35) * smoothstep(0.38, 0.62, dab);
+      c = mix(c, uFoam, foam * 0.75 * swell);
+      // Glints: where a wave tips the sun (by night the moon) toward the eye, a small bright dab.
+      float g = dot(reflect(-eyeV, wn), normalize(uGlintDir));
+      float spark = smoothstep(0.982, 0.996, g) * smoothstep(0.45, 0.7, n2(vW.xz * 5.0 + uTime * 0.4));
+      spark += smoothstep(0.93, 0.99, g) * 0.1;      // and a faint sheen round them
+      spark = clamp(spark, 0.0, 1.0) * swell * (1.0 - 0.45 * uGlow);
+      c = mix(c, uGlintCol, spark * 0.8);
+      glow = max(glow, spark * uGlow * 0.3);
     }
     float rw = max(0.024, 0.9 / PX);     // the foam line never thins below a pixel
     float ring1 = band(sd - 0.1 - 0.035 * sin(uTime * 1.1), rw);

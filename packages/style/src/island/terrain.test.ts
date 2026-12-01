@@ -91,4 +91,35 @@ describe('placeholder island', () => {
     expect(first.position.every(Number.isFinite)).toBe(true);
     expect(first.normal.every(Number.isFinite)).toBe(true);
   });
+
+  test('the sea swell (a negative sway) is only on open-sea corners, the same on every vertex at a point, and none on a cut coast cell', () => {
+    const heights = islandHeights(0x5eed, ISLAND_DIMS);
+    const trees = new Set(treeSites(0x5eed, heights, ISLAND_DIMS).map((s) => s.x + s.z * 160));
+    let swelling = 0, coastWater = 0;
+    for (const [cx, cz] of [[0, 0], [4, 8], [8, 8], [2, 5]] as const) {
+      const m = chunkMesh(0x5eed, heights, ISLAND_DIMS, cx, cz, trees).mesh;
+      const at = new Map<string, number>();
+      for (let v = 0; v < m.sway.length; v++) {
+        const x = m.position[v * 3]!, z = m.position[v * 3 + 2]!;
+        const sw = m.sway[v]!;
+        if (sw < 0) {
+          swelling++;
+          expect(m.pattern[v]).toBe(11);
+          expect(Number.isInteger(x) && Number.isInteger(z)).toBe(true);
+          expect(sw).toBeGreaterThanOrEqual(-1);
+        }
+        if (m.pattern[v] === 11 && !(Number.isInteger(x) && Number.isInteger(z))) {
+          coastWater++;
+          expect(sw).toBe(0); // a vertex of a 4×4 coast cell
+        }
+        if (m.pattern[v] !== 11) continue;
+        const key = `${x},${z}`;
+        const seen = at.get(key);
+        if (seen === undefined) at.set(key, sw);
+        else expect(sw).toBe(seen); // shared corners rise together: no crack
+      }
+    }
+    expect(swelling).toBeGreaterThan(100);
+    expect(coastWater).toBeGreaterThan(0);
+  });
 });
