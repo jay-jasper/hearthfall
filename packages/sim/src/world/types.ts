@@ -7,7 +7,11 @@ export const BIOME = {
 } as const;
 
 export type BiomeId = (typeof BIOME)[keyof typeof BIOME];
-export type PropKind = 'tree' | 'rock' | 'grass' | 'berry';
+/** Generated kinds first; then what play makes: stumps, and the structures you place. */
+export type PropKind = 'tree' | 'rock' | 'grass' | 'berry' | 'stump' | 'campfire' | 'firepit' | 'bench';
+
+/** A tree's growth. Generated trees are big; a planted pinecone starts as a sapling. */
+export type TreeStage = 'sapling' | 'small' | 'big';
 
 export interface Prop {
   id: number;
@@ -19,6 +23,19 @@ export interface Prop {
   radius: number;
   /** Visual species for the shared tree resource kind. */
   species?: 'broadleaf' | 'pine';
+  // ---- play state (M2). Unset on a fresh world, so the generation hash is unchanged. ----
+  /** Trees only; unset means big. */
+  stage?: TreeStage;
+  /** Grass and berry bushes: picked and regrowing. Trees: twigs already gathered. */
+  picked?: boolean;
+  /** Rock piles: loose flint and stone left to gather by hand (unset means 3). */
+  loose?: number;
+  /** Hits taken toward felling or breaking. */
+  hits?: number;
+  /** Sim seconds when this prop next changes by itself (regrows, grows, rots away). */
+  next?: number;
+  /** Campfires: seconds of fuel left. */
+  fuel?: number;
 }
 
 export interface PlayerState {

@@ -17,6 +17,23 @@ export interface PickHit {
   t: number;
 }
 
+/** How tall a prop stands, how wide a click on it is, and how wide it hides the player. */
+export function propShape(prop: Prop): { top: number; pick: number; hide: number } {
+  switch (prop.kind) {
+    case 'tree':
+      if (prop.stage === 'sapling') return { top: 0.55, pick: 0.25, hide: 0 };
+      if (prop.stage === 'small') return { top: 1.7, pick: 0.35, hide: 0.6 };
+      return { top: 2.8, pick: Math.max(prop.radius, 0.3), hide: 0.95 };
+    case 'rock': return { top: 0.7, pick: Math.max(prop.radius, 0.3), hide: 0.55 };
+    case 'berry': return { top: 0.85, pick: Math.max(prop.radius, 0.3), hide: 0.65 };
+    case 'grass': return { top: 0.3, pick: 0.22, hide: 0 };
+    case 'stump': return { top: 0.35, pick: 0.3, hide: 0 };
+    case 'campfire': return { top: 0.45, pick: 0.55, hide: 0 };
+    case 'firepit': return { top: 0.45, pick: 0.6, hide: 0 };
+    case 'bench': return { top: 0.85, pick: 0.55, hide: 0.5 };
+  }
+}
+
 /** First hit against vertical cylinders. Player cylinder is included. */
 export function pickWorld(world: World, ray: Ray, playerHeight = 1.1): PickHit | null {
   let best: PickHit | null = null;
@@ -27,9 +44,8 @@ export function pickWorld(world: World, ray: Ray, playerHeight = 1.1): PickHit |
   };
   consider(-1, 'player', world.player.x, world.player.z, 0.34, 0, playerHeight);
   for (const prop of world.props) {
-    const tall = prop.kind === 'tree' ? 2.8 : prop.kind === 'rock' ? 0.7 : prop.kind === 'berry' ? 0.85 : 0.3;
-    const radius = prop.kind === 'grass' ? 0.22 : Math.max(prop.radius, 0.3);
-    consider(prop.id, prop.kind, prop.x, prop.z, radius, 0, tall, prop.species);
+    const shape = propShape(prop);
+    consider(prop.id, prop.kind, prop.x, prop.z, shape.pick, 0, shape.top, prop.species);
   }
   return best;
 }
@@ -105,10 +121,9 @@ export function blocksSegment(
 export function occludingProps(world: World, eye: { x: number; y: number; z: number }, focusY: number): Prop[] {
   const out: Prop[] = [];
   for (const prop of world.props) {
-    if (prop.kind === 'grass') continue;
-    const radius = prop.kind === 'tree' ? 0.95 : prop.kind === 'berry' ? 0.65 : 0.55;
-    const top = prop.kind === 'tree' ? 2.8 : prop.kind === 'berry' ? 0.95 : 0.85;
-    if (blocksSegment(eye.x, eye.y, eye.z, world.player.x, focusY, world.player.z, prop.x, prop.z, radius, 0, top)) out.push(prop);
+    const shape = propShape(prop);
+    if (shape.hide <= 0) continue;
+    if (blocksSegment(eye.x, eye.y, eye.z, world.player.x, focusY, world.player.z, prop.x, prop.z, shape.hide, 0, shape.top)) out.push(prop);
   }
   return out;
 }

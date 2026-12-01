@@ -14,19 +14,21 @@ export function stepPlayer(world: World, dir: WorldDir | null, ticks = 1): void 
     if (!dir) continue;
     const dx = dir.x * WALK_SPEED * STEP;
     const dz = dir.z * WALK_SPEED * STEP;
-    tryMove(world, dx, 0);
-    tryMove(world, 0, dz);
+    moveBy(world, dx, 0);
+    moveBy(world, 0, dz);
     world.player.yaw = Math.atan2(dir.x, dir.z);
   }
 }
 
-function tryMove(world: World, dx: number, dz: number): void {
+/** One axis-aligned nudge with collision. `ignore` is a prop id the body may brush (a walk target). */
+export function moveBy(world: World, dx: number, dz: number, ignore = -1): boolean {
   const x = world.player.x + dx;
   const z = world.player.z + dz;
-  if (!standable(world, x, z)) return;
-  if (hitsProp(world, x, z)) return;
+  if (!standable(world, x, z)) return false;
+  if (hitsProp(world, x, z, ignore, world.player.x, world.player.z)) return false;
   world.player.x = x;
   world.player.z = z;
+  return true;
 }
 
 /** The body, shrunk by a hair, must sit on land. */
@@ -46,13 +48,21 @@ export function standable(world: World, x: number, z: number): boolean {
   return true;
 }
 
-export function hitsProp(world: World, x: number, z: number): boolean {
-  const reach = PLAYER_RADIUS + 0.5;
+/**
+ * True when a body at (x, z) would overlap a solid prop. With `from` given, a prop the body
+ * already overlaps (a tree that grew up round 小灯) only blocks moves that go further into it.
+ */
+export function hitsProp(world: World, x: number, z: number, ignore = -1, fromX = NaN, fromZ = NaN): boolean {
+  const reach = PLAYER_RADIUS + 0.7;
   for (const prop of world.props) {
-    if (prop.radius <= 0) continue;
+    if (prop.radius <= 0 || prop.id === ignore) continue;
     if (Math.abs(prop.x - x) > reach || Math.abs(prop.z - z) > reach) continue;
     const min = prop.radius + PLAYER_RADIUS;
-    if ((prop.x - x) ** 2 + (prop.z - z) ** 2 < min * min) return true;
+    const d2 = (prop.x - x) ** 2 + (prop.z - z) ** 2;
+    if (d2 >= min * min) continue;
+    const was = (prop.x - fromX) ** 2 + (prop.z - fromZ) ** 2;
+    if (was < min * min && d2 > was) continue;
+    return true;
   }
   return false;
 }

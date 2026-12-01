@@ -50,7 +50,7 @@ export interface IslandStats {
 
 export interface IslandProp {
   id: number;
-  kind: 'tree' | 'rock' | 'grass' | 'berry' | 'campfire';
+  kind: 'tree' | 'rock' | 'grass' | 'berry' | 'campfire' | 'firepit' | 'bench' | 'stump';
   x: number;
   z: number;
   species?: 'broadleaf' | 'pine';

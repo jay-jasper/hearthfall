@@ -30,7 +30,7 @@ declare global {
 }
 
 const PART: Record<DayPart, string> = { day: '白天', dusk: '黄昏', night: '夜晚', dawn: '黎明' };
-const PICK: Record<PickHit['kind'], string> = { player: '小灯', tree: '树', rock: '石堆', grass: '草丛', berry: '浆果丛' };
+const PICK: Record<PickHit['kind'], string> = { player: '小灯', tree: '树', rock: '石堆', grass: '草丛', berry: '浆果丛', stump: '树桩', campfire: '营火', firepit: '石砌火坑', bench: '手作台' };
 const ORDER: DayPart[] = ['day', 'dusk', 'night', 'dawn'];
 
 const canvas = document.querySelector<HTMLCanvasElement>('#view');
