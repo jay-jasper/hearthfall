@@ -16,7 +16,7 @@ export { moveBy } from './player/move';
 export { ITEMS, ITEM_IDS } from './content/items';
 export type { FoodDef, FoodTag, ItemDef, ItemId, StructureKind } from './content/items';
 export { COOK_SECONDS, DISHES, POT_SLOTS, cook, isIngredient, sumTags, tagsOf } from './content/food';
-export { GHOST, LOW_MOOD, MIST, RATES, START, TIDE, VITALS, eatEffect, inLight } from './game/survive';
+export { GHOST, LOW_MOOD, MIST, RATES, SLEEP, START, TIDE, VITALS, eatEffect, inLight } from './game/survive';
 export type { GameOptions, Vitals } from './game/survive';
 export { BENCH_REACH, RECIPES, recipeById } from './content/recipes';
 export type { Recipe } from './content/recipes';
@@ -29,6 +29,7 @@ export {
   REACH,
   SWING,
   TIMES,
+  bedIn,
   benchNear,
   canPlace,
   cookBlock,
@@ -40,6 +41,7 @@ export {
   lightRadius,
   lights,
   propById,
+  sleepBlock,
   stepGame,
   verbFor,
   yieldOf,

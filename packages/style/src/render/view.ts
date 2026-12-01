@@ -6,11 +6,11 @@ import * as THREE from 'three';
 import { CELL_H, chunksAcross, groundMapFor, ISLAND_DIMS, type WorldDims } from '@/core/dims';
 import { hash } from '@/core/rand';
 import { meshBounds, parseColor, type MeshData } from '@/gen/mesh';
-import { heroMatrices, heroParts, heroWornMesh, type HeroPose, type HeroWorn } from '@/island/hero';
+import { heroBedMesh, heroMatrices, heroParts, heroWornMesh, type HeroPose, type HeroWorn } from '@/island/hero';
 import { burrowMesh, creatureMatrix, creatureMesh, nestMesh, type CreatureKind } from '@/island/creatures';
 import type { Mat4 } from '@/core/mat4';
 import { benchMesh, berryBushMesh, broadleafMesh, clamMesh, dropMesh, firepitMesh, hearthMesh, heldToolMesh, pineMesh, potMesh, rockMesh, saplingMesh, stumpMesh, type HeldTool, type PotState } from '@/island/props';
-import { compose, scaling, translation } from '@/core/mat4';
+import { compose, rotationY, scaling, translation } from '@/core/mat4';
 import { chunkMesh, islandHeights, lookout, renderHeightAt, treeSites, tuftMesh } from '@/island/terrain';
 import { seasonAt, type WeatherSignal } from '@/life/season';
 import { createPrecip } from './precip';
@@ -684,6 +684,11 @@ export function createIslandView(canvas: HTMLCanvasElement, opts: IslandOptions 
     heroPool.pool.put(`worn-${kind}`, 1, mesh, slot);
   }
   let worn: HeroWorn | null = null;
+  // M5: the bedroll under her while she sleeps (shown with the sleep pose).
+  const bedSlot = slots.alloc(true);
+  slots.setParams(bedSlot, 1, 2, 0, 0);
+  slots.setVisible(bedSlot, false);
+  heroPool.pool.put('hero-bed', 1, heroBedMesh(), bedSlot);
   // Placement previews, built once at the origin and moved by their slot.
   const ghostSlots = new Map<IslandGhost['kind'], number>();
   for (const kind of ['campfire', 'firepit', 'bench', 'pot', 'sapling'] as const) {
@@ -860,6 +865,9 @@ export function createIslandView(canvas: HTMLCanvasElement, opts: IslandOptions 
       if (ghost !== ghostNow) slots.setParams(slot, 1, 2, ghost * 0.62, 0);
     }
     ghostNow = ghost;
+    const asleep = hero.act === 'sleep';
+    slots.setVisible(bedSlot, asleep);
+    if (asleep) slots.setMatrix(bedSlot, compose(translation(hero.x, hero.y, hero.z), rotationY(hero.yaw)));
     for (const [tool, slot] of toolSlots) {
       const on = tool === held;
       slots.setVisible(slot, on);

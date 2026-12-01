@@ -13,6 +13,7 @@ import {
   LOW_MOOD_SLOW,
   MIST,
   RATES,
+  SLEEP,
   START,
   TIDE,
   VITALS,
@@ -53,7 +54,9 @@ export type Note =
   | 'pot' | 'potBusy' | 'noFire' | 'notFood' | 'notRoastable' | 'needFour' | 'notIngredient'
   | 'mistWarn' | 'mistPushed' | 'ghost' | 'over' | 'stale'
   // M4
-  | 'burrow' | 'nest' | 'noTarget' | 'frost' | 'freezing';
+  | 'burrow' | 'nest' | 'noTarget' | 'frost' | 'freezing'
+  // M5: sleep
+  | 'sleepDay' | 'needMat' | 'needFire' | 'tooScary' | 'wokeMorning' | 'wokeFire' | 'wokeCold' | 'wokeHungry' | 'wokeHurt';
 
 export type GameEvent =
   | { type: 'gain'; item: ItemId; count: number }
@@ -77,7 +80,9 @@ export type GameEvent =
   | { type: 'hurt'; amount: number; from: number }
   | { type: 'missed'; id: number }
   | { type: 'slain'; id: number; kind: MobKind }
-  | { type: 'season'; season: 'warm' | 'frost' };
+  | { type: 'season'; season: 'warm' | 'frost' }
+  // M5: she lay down on her bedroll, or woke up.
+  | { type: 'sleep'; asleep: boolean };
 
 export type Command =
   | { type: 'interact'; id: number }
@@ -90,7 +95,9 @@ export type Command =
   | { type: 'eat'; slot: number }
   | { type: 'roast'; id: number; item: ItemId }
   | { type: 'cook'; id: number; items: readonly ItemId[] }
-  | { type: 'attack'; id: number };
+  | { type: 'attack'; id: number }
+  // M5: lie down on a bedroll from the bag (or get up again).
+  | { type: 'sleep' };
 
 export interface Action {
   verb: Verb;
@@ -139,6 +146,9 @@ export interface Game {
   /** Body temperature, 0–70°. */
   temp: number;
   weather: Weather;
+  // ---- M5 ----
+  /** Asleep: on which bedroll (it stays in the bag). */
+  sleep: { bed: ItemId } | null;
 }
 
 export interface GameInput {
@@ -192,6 +202,7 @@ export function createGame(seed: number, size?: number, options: Partial<GameOpt
     knock: null,
     temp: TEMP.start,
     weather: { kind: 'clear', amount: 0 },
+    sleep: null,
   };
   return game;
 }
@@ -358,7 +369,15 @@ export function stepGame(game: Game, input: GameInput, ticks = 1): GameEvent[] {
 
 function apply(game: Game, c: Command, events: GameEvent[]): void {
   const inv = game.inv;
+  // Anything she is told to do gets her up first; asking to sleep while asleep just wakes her.
+  if (game.sleep) {
+    wake(game, events);
+    if (c.type === 'sleep' || c.type === 'cancel') return;
+  }
   switch (c.type) {
+    case 'sleep':
+      lieDown(game, events);
+      return;
     case 'cancel':
       game.action = null;
       return;
@@ -506,6 +525,9 @@ function tick(game: Game, dir: WorldDir | null, events: GameEvent[]): void {
     float(game, events);
   } else if (stagger(game)) {
     // Hit-stun: she reels back and does nothing else this tick.
+  } else if (game.sleep) {
+    // Asleep: a step on the stick gets her up (and she takes it next tick).
+    if (dir) wake(game, events);
   } else if (dir) {
     game.action = null;
     moveBy(world, dir.x * WALK_SPEED * TICK, 0);
@@ -521,7 +543,75 @@ function tick(game: Game, dir: WorldDir | null, events: GameEvent[]): void {
   if (!game.ghost) {
     live(game, events);
     mist(game, events);
+    if (game.sleep) dream(game, events);
   }
+}
+
+// ---------------------------------------------------------------- M5: sleep
+
+/** The bedroll she would sleep on: the warmest one in the bag. */
+export function bedIn(game: Game): ItemId | null {
+  let best: ItemId | null = null;
+  for (let i = 0; i < bagSize(game.inv); i++) {
+    const s = game.inv.slots[i];
+    const bed = s ? ITEMS[s.item].bed : undefined;
+    if (s && bed && (!best || bed.warmth > ITEMS[best].bed!.warmth)) best = s.item;
+  }
+  return best;
+}
+
+/** Why she can't lie down now, or null. Only after dusk, on a bedroll, in a fire's light, nothing hostile near. */
+export function sleepBlock(game: Game): Note | null {
+  const part = partOf(game.world.time);
+  if (part !== 'dusk' && part !== 'night') return 'sleepDay';
+  if (!bedIn(game)) return 'needMat';
+  const { x, z } = game.world.player;
+  if (!campfireLight(game, x, z)) return 'needFire';
+  if (hostileNear(game)) return 'tooScary';
+  return null;
+}
+
+function lieDown(game: Game, events: GameEvent[]): void {
+  const block = sleepBlock(game);
+  if (block) {
+    events.push({ type: 'note', note: block });
+    return;
+  }
+  game.action = null;
+  game.sleep = { bed: bedIn(game)! };
+  events.push({ type: 'sleep', asleep: true });
+}
+
+/** Gets her up. `why` adds a note (morning, the fire going out, the cold, hunger, a bite). */
+export function wake(game: Game, events: GameEvent[], why?: Note): void {
+  if (!game.sleep) return;
+  game.sleep = null;
+  events.push({ type: 'sleep', asleep: false });
+  if (why) events.push({ type: 'note', note: why });
+}
+
+/** Once a tick while asleep, after the vitals: what wakes her. Morning wears the bedroll by a night. */
+function dream(game: Game, events: GameEvent[]): void {
+  const part = partOf(game.world.time);
+  if (part === 'dawn' || part === 'day') {
+    const bed = game.sleep!.bed;
+    wake(game, events, 'wokeMorning');
+    for (let i = 0; i < bagSize(game.inv); i++) {
+      const s = game.inv.slots[i];
+      if (!s || s.item !== bed) continue;
+      s.durability = (s.durability ?? ITEMS[bed].durability ?? 1) - 1;
+      if (s.durability <= 0) {
+        game.inv.slots[i] = null;
+        events.push({ type: 'broke', item: bed });
+      }
+      break;
+    }
+    return;
+  }
+  const { x, z } = game.world.player;
+  if (!campfireLight(game, x, z)) wake(game, events, 'wokeFire');
+  else if (game.temp < TEMP.freeze) wake(game, events, 'wokeCold');
+  else if (game.vitals.hunger <= 0) wake(game, events, 'wokeHungry');
 }
 
 function work(game: Game, action: Action, events: GameEvent[]): void {
@@ -828,6 +918,7 @@ export function gameHash(game: Game): number {
     h = hash(h, m.id, m.kind, m.state, Math.round(m.x * 1000), Math.round(m.z * 1000), Math.round(m.hp * 100), m.hidden ? 1 : 0, Math.round(m.cool * 20));
   }
   h = hash(h, Math.round(game.temp * 100), game.weather.kind, Math.round(game.weather.amount * 1000), Math.round(game.stun * 20), game.season);
+  h = hash(h, game.sleep ? game.sleep.bed : '-');
   return h >>> 0;
 }
 
@@ -922,7 +1013,8 @@ function campfireLight(game: Game, x: number, z: number): boolean {
 function live(game: Game, events: GameEvent[]): void {
   const v = game.vitals;
   const { x, z } = game.world.player;
-  v.hunger -= (RATES.hungerPerDay / DAY_SECONDS) * TICK;
+  const asleep = game.sleep !== null;
+  v.hunger -= (RATES.hungerPerDay / DAY_SECONDS) * TICK * (asleep ? SLEEP.hunger : 1);
   if (v.hunger <= 0) {
     v.hunger = 0;
     v.health -= RATES.starve * TICK;
@@ -932,6 +1024,10 @@ function live(game: Game, events: GameEvent[]): void {
   let mood = 0;
   const night = partOf(game.world.time) === 'night';
   const byFire = campfireLight(game, x, z);
+  if (asleep) {
+    mood += SLEEP.mood;
+    if (v.hunger > 0) v.health = Math.min(VITALS.health, v.health + SLEEP.health * TICK);
+  }
   if (night && !byFire) mood += RATES.moodNight;
   if (byFire) mood += RATES.moodFire;
   if (game.mist >= MIST.warn - 1e-6) mood += RATES.moodMist;
@@ -941,7 +1037,7 @@ function live(game: Game, events: GameEvent[]): void {
   v.mood = clamp(v.mood + mood * TICK, 0, VITALS.mood);
   // M4: body temperature, and the cold below 5°.
   const before = game.temp;
-  game.temp = stepTemp(game.temp, { season: game.season, part: partOf(game.world.time), weather: game.weather, byFire, worn: wornWarmth(game.inv.body) });
+  game.temp = stepTemp(game.temp, { season: game.season, part: partOf(game.world.time), weather: game.weather, byFire, worn: wornWarmth(game.inv.body), bed: asleep ? ITEMS[game.sleep!.bed].bed?.warmth ?? 0 : 0 });
   if (game.temp < TEMP.freeze) {
     if (before >= TEMP.freeze) events.push({ type: 'note', note: 'freezing' });
     v.health -= TEMP.damage * TICK;

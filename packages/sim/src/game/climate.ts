@@ -49,6 +49,9 @@ export const TEMP = {
   /** Worn warmth (the scarf): degrees added, and how much slower she cools. */
   scarf: 8,
   scarfSlow: 0.35,
+  /** M5: asleep on a bedroll: degrees per unit of its warmth, and she cools this much slower. */
+  bed: 8,
+  bedSlow: 0.3,
   /** Degrees per second: cooling, and warming up. */
   cool: 0.3,
   warmUp: 1,
@@ -100,6 +103,8 @@ export interface Warmth {
   byFire: boolean;
   /** Warmth of what she wears (0 none, 1 the scarf). */
   worn: number;
+  /** M5: warmth of the bedroll she is asleep on (0 awake). */
+  bed?: number;
 }
 
 /** Where her temperature is heading. */
@@ -107,7 +112,7 @@ export function targetTemp(w: Warmth): number {
   let t = w.season === 'frost' ? TEMP.frost[w.part] : TEMP.warm;
   t += TEMP.rain * falling(w.weather, 'rain') + TEMP.snow * falling(w.weather, 'snow');
   if (w.byFire) t += TEMP.fire;
-  t += TEMP.scarf * w.worn;
+  t += TEMP.scarf * w.worn + TEMP.bed * (w.bed ?? 0);
   return Math.max(0, Math.min(TEMP.max, t));
 }
 
@@ -115,7 +120,7 @@ export function targetTemp(w: Warmth): number {
 export function stepTemp(temp: number, w: Warmth): number {
   const goal = targetTemp(w);
   if (goal >= temp) return Math.min(goal, temp + TEMP.warmUp * TICK);
-  const rate = TEMP.cool * (w.worn > 0 ? TEMP.scarfSlow : 1);
+  const rate = TEMP.cool * (w.worn > 0 ? TEMP.scarfSlow : 1) * ((w.bed ?? 0) > 0 ? TEMP.bedSlow : 1);
   return Math.max(goal, temp - rate * TICK);
 }
 

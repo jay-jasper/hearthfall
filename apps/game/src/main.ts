@@ -4,6 +4,7 @@ import {
   MIST,
   FROST_DAY,
   MOBS,
+  SLEEP,
   falling,
   isHostile,
   mobById,
@@ -69,8 +70,8 @@ declare global {
       send(command: Command): void;
       give(item: ItemId, count: number): void;
       state(): {
-        x: number; z: number; time: number; busy: boolean; bag: { item: string; count: number; fresh?: number }[]; hand: string | null;
-        vitals: { hunger: number; health: number; mood: number }; mist: number; ghost: boolean; over: boolean; started: boolean;
+        x: number; z: number; time: number; busy: boolean; bag: { item: string; count: number; fresh?: number }[]; bagSlots: ({ item: string; count: number } | null)[]; hand: string | null;
+        vitals: { hunger: number; health: number; mood: number }; mist: number; ghost: boolean; asleep: boolean; over: boolean; started: boolean;
         temp: number; season: string; weather: { kind: string; amount: number }; body: string | null;
       };
       /** Dev only: set the dials (screenshots of low mood, hunger). */
@@ -229,6 +230,7 @@ if (import.meta.env.DEV) {
       time: world.time,
       busy: game.action !== null,
       bag: game.inv.slots.filter((s) => s !== null).map((s) => ({ item: s!.item, count: s!.count, ...(s!.fresh !== undefined ? { fresh: s!.fresh } : {}) })),
+      bagSlots: game.inv.slots.map((s) => (s ? { item: s.item, count: s.count } : null)),
       hand: game.inv.hand?.item ?? null,
       vitals: { ...game.vitals },
       temp: game.temp,
@@ -237,6 +239,7 @@ if (import.meta.env.DEV) {
       body: game.inv.body?.item ?? null,
       mist: game.mist,
       ghost: game.ghost !== null,
+      asleep: game.sleep !== null,
       over: game.over,
       started,
     }),
@@ -331,6 +334,9 @@ window.addEventListener('keydown', (event) => {
     eatSomething();
   } else if (event.code === 'KeyR') {
     roastSomething();
+  } else if (event.code === 'KeyZ') {
+    // M5: lie down on the bedroll (or get up).
+    send({ type: 'sleep' });
   } else if (event.code === 'Escape') {
     if (placing !== null) placing = null;
     else if (hud.cookOpen !== null) hud.openCook(null);
@@ -479,6 +485,9 @@ const handle = (events: GameEvent[]): void => {
       }
       case 'season':
         break;
+      case 'sleep':
+        if (e.asleep) hud.toast('小灯铺开睡草席，在火边睡着了……（按 Z 或走动醒来）');
+        break;
       default:
         break;
     }
@@ -564,6 +573,8 @@ const frame = (now: number): void => {
   const commands = pending;
   pending = [];
   handle(stepGame(game, { dir, commands }, stepped.ticks));
+  // M5: asleep, the night runs SLEEP.speed times faster, one tick at a time so she wakes on the tick.
+  for (let k = stepped.ticks * (SLEEP.speed - 1); k > 0 && game.sleep; k--) handle(stepGame(game, { dir: null }, 1));
   const walked = Math.hypot(world.player.x - before.x, world.player.z - before.z);
   gait += walked * 4.6;
   const moving = walked > 1e-4;
@@ -602,14 +613,14 @@ const frame = (now: number): void => {
     yaw: world.player.yaw,
     phase: moving ? gait : now / 1000 * 2,
     moving,
-    act: working ? HERO_ACT[working.verb] : null,
+    act: game.sleep ? 'sleep' : working ? HERO_ACT[working.verb] : null,
     actT: working ? working.t / swingTime(game, working.verb) : 0,
     time: now / 1000,
   });
   const body = game.inv.body?.item;
   view.setWorn(body === 'armor' || body === 'scarf' || body === 'strawhat' || body === 'basket' ? body : null);
   const hand = game.inv.hand?.item;
-  view.setHeld(hand === 'axe' || hand === 'pickaxe' || hand === 'torch' || hand === 'spear' ? (hand as HeldTool) : null);
+  view.setHeld(!game.sleep && (hand === 'axe' || hand === 'pickaxe' || hand === 'torch' || hand === 'spear') ? (hand as HeldTool) : null);
   drawCreatures(dt, now);
   hurtFlash = Math.max(0, hurtFlash - dt * 3);
 

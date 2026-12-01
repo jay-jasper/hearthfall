@@ -34,6 +34,15 @@ export const NOTE: Record<Note, string> = {
   noTarget: '附近没有能打的生物',
   frost: '霜季来了：夜里很冷，戴上围巾、守着火',
   freezing: '冻得发抖，在掉血……快去火边，或者戴上围巾',
+  sleepDay: '天还亮着，黄昏以后才能睡',
+  needMat: '要有睡草席才能睡（手作台：干草 6、绳子 1）',
+  needFire: '要在营火的光里才能睡',
+  tooScary: '附近有要咬人的生物，睡不着',
+  wokeMorning: '天亮了，小灯伸了个懒腰',
+  wokeFire: '火快灭了，小灯被冷醒了',
+  wokeCold: '太冷了，小灯醒了过来',
+  wokeHungry: '饿醒了',
+  wokeHurt: '被咬醒了！',
 };
 
 export const MOB_NAME: Record<MobKind, string> = {
@@ -86,4 +95,4 @@ export function actionHint(kind: PropKind, verb: Verb, stage?: string): string {
   return VERB[verb];
 }
 
-export const HELP = 'WASD 走动 · 左键点东西采集/添柴、点生物攻击 · 空格 对最近的东西动手 · F 攻击最近的生物 · 1–0 用快捷栏（点食物就吃）· E 吃 · R 在火边烤 · C 合成 · Esc 取消 · 右键拖动转镜头，滚轮远近';
+export const HELP = 'WASD 走动 · 左键点东西采集/添柴、点生物攻击 · 空格 对最近的东西动手 · F 攻击最近的生物 · 1–0 用快捷栏（点食物就吃）· E 吃 · R 在火边烤 · Z 在火边睡觉 · C 合成 · Esc 取消 · 右键拖动转镜头，滚轮远近';

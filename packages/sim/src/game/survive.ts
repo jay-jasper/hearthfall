@@ -23,6 +23,17 @@ export const RATES = {
   moodHostile: -0.5,
 } as const;
 
+/** M5: a night's sleep on a 睡草席 in the firelight (docs/m5-notes.md). */
+export const SLEEP = {
+  /** Hunger runs at this share of its waking rate. */
+  hunger: 0.5,
+  /** Mood and health per second while asleep (health only while not starving). */
+  mood: 0.35,
+  health: 0.25,
+  /** The page runs the sim this many times faster while she sleeps. */
+  speed: 12,
+} as const;
+
 /** Below this mood, gathering takes 25% longer per swing (20% slower) and the view fades. */
 export const LOW_MOOD = 60;
 export const LOW_MOOD_SLOW = 1.25;

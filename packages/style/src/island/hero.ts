@@ -348,6 +348,24 @@ export function heroParts(): HeroPart[] {
 }
 
 /** What she wears in the body slot, built in the frame of the joint it rides on. */
+/**
+ * M5: the bedroll she sleeps on, in her root frame (feet origin, facing +z): a woven grass mat lying
+ * on the ground under the sleeping pose, with a rolled-up pillow end under her head.
+ */
+export function heroBedMesh(): MeshData {
+  const b = new MeshBuilder({ ink: 'bedroll' });
+  b.setColor('#cdc57e').setPattern(PATTERN.thatch).setInk('bed-mat').setSway(0);
+  b.box([-0.34, 0, -0.78], [0.34, 0.035, 0.66]);
+  b.setColor('#a59a55').setPattern(PATTERN.thatch).setInk('bed-edge');
+  for (const s of [-1, 1]) b.box([s > 0 ? 0.3 : -0.36, 0, -0.8], [s > 0 ? 0.36 : -0.3, 0.05, 0.68]);
+  b.setColor('#e8d9ae').setPattern(PATTERN.cloth).setInk('bed-pillow');
+  b.at(translation(0, 0.085, -0.4), () => {
+    b.rotateZ(Math.PI / 2);
+    b.lathe([[0.0, -0.27], [0.07, -0.26], [0.085, 0], [0.07, 0.26], [0.0, 0.27]], { segments: 14, smooth: true, capBottom: true, capTop: true });
+  });
+  return b.build();
+}
+
 export function heroWornMesh(kind: HeroWorn): { joint: HeroJoint; mesh: MeshData } {
   const b = new MeshBuilder({ ink: `worn-${kind}` });
   if (kind === 'strawhat') {
@@ -398,7 +416,7 @@ export function heroWornMesh(kind: HeroWorn): { joint: HeroJoint; mesh: MeshData
   return { joint: 'body', mesh: b.build() };
 }
 
-export type HeroAct = 'chop' | 'mine' | 'pick' | 'gather' | 'fuel' | 'place' | 'attack';
+export type HeroAct = 'chop' | 'mine' | 'pick' | 'gather' | 'fuel' | 'place' | 'attack' | 'sleep';
 
 export interface HeroPose {
   x: number;
@@ -464,7 +482,24 @@ export function heroMatrices(pose: HeroPose): Record<HeroJoint, Mat4> {
   const eyeY = SK.y - 0.03 + J.head[1];
   // The whole figure is built a little small and scaled up here, so she stands about 1.1 tall.
   const root = compose(translation(pose.x, pose.y, pose.z), rotationY(pose.yaw), scaling(HERO_SCALE));
-  const eyesOn = (head: Mat4): Mat4 => compose(head, translation(0, eyeY - J.head[1], 0.2), scaling(1, 1 - 0.9 * blink, 1), translation(0, -(eyeY - J.head[1]), -0.2));
+  const eyesOn = (head: Mat4, shut = blink): Mat4 => compose(head, translation(0, eyeY - J.head[1], 0.2), scaling(1, 1 - 0.9 * shut, 1), translation(0, -(eyeY - J.head[1]), -0.2));
+  if (pose.act === 'sleep') {
+    // M5: asleep on her back on the bedroll, feet toward +z, eyes shut, breathing slow; the head
+    // rolled a little to one side, the arms resting at her sides.
+    const breathe = Math.sin(time * 1.6) * 0.012;
+    const lying = compose(translation(pose.x, pose.y, pose.z), rotationY(pose.yaw), translation(0, 0.2, 0.5), rotationX(-Math.PI / 2), scaling(HERO_SCALE), scaling(1 + breathe, 1, 1 + breathe));
+    const at = (joint: readonly [number, number, number], rot: Mat4): Mat4 => compose(lying, translation(joint[0], joint[1], joint[2]), rot);
+    const head = at(J.head, compose(rotationX(0.18), rotationZ(0.22)));
+    return {
+      body: at(J.body, rotationX(0)),
+      head,
+      eyes: eyesOn(head, 1),
+      armL: at(J.armL, rotationZ(-0.12)),
+      armR: at(J.armR, rotationZ(0.12)),
+      legL: at(J.legL, rotationX(0)),
+      legR: at(J.legR, rotationX(0)),
+    };
+  }
   if (pose.act && !pose.moving) {
     const w = workPose(pose.act, Math.min(1, Math.max(0, pose.actT ?? 0)));
     // Lean from the hips: the body tips forward round the hip joint, and the head and arms ride on it.

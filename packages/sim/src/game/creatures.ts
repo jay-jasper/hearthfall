@@ -463,6 +463,11 @@ function strike(game: Game, m: Mob, events: GameEvent[]): void {
 
 export function hurtPlayer(game: Game, damage: number, m: Mob, events: GameEvent[]): void {
   let d = damage;
+  // A bite wakes her (M5).
+  if (game.sleep) {
+    game.sleep = null;
+    events.push({ type: 'sleep', asleep: false }, { type: 'note', note: 'wokeHurt' });
+  }
   const body = game.inv.body;
   const share = body ? ITEMS[body.item].armor : undefined;
   if (body && share) {

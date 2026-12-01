@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import { meshBounds, transformMesh } from '@/gen/mesh';
-import { heroBlink, heroMatrices, heroParts, heroWornMesh } from './hero';
+import { heroBedMesh, heroBlink, heroMatrices, heroParts, heroWornMesh } from './hero';
 
 describe('小灯', () => {
   const parts = heroParts();
@@ -43,5 +43,18 @@ describe('小灯', () => {
       expect(worn.mesh.position.length).toBeGreaterThan(0);
       expect(['body', 'head']).toContain(worn.joint);
     }
+  });
+
+  test('asleep she lies flat on her back, eyes shut, and the bedroll builds', () => {
+    const lying = heroMatrices({ x: 0, y: 0, z: 0, yaw: 0, phase: 0, moving: false, time: 0, act: 'sleep' });
+    let top = 0, bottom = Infinity;
+    for (const part of parts) {
+      const b = meshBounds(transformMesh(part.mesh, lying[part.name]));
+      top = Math.max(top, b.max[1]);
+      bottom = Math.min(bottom, b.min[1]);
+    }
+    expect(top).toBeLessThan(0.55);
+    expect(bottom).toBeGreaterThan(-0.12);
+    expect(heroBedMesh().position.length).toBeGreaterThan(0);
   });
 });
