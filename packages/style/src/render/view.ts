@@ -447,7 +447,13 @@ export function createIslandView(canvas: HTMLCanvasElement, opts: IslandOptions 
   surfaceUniforms.uFirePos.value.copy(firePosition);
   // Translucent effects render after the ink composite into the single-colour canvas.
   // This keeps them out of the world's color/id MRT, where id-zero pixels are discarded.
-  const fireEffects = createFireEffects(effectScene, firePosition, hash(seed, 'fireflies'));
+  const cutUniforms = {
+    tDepth: { value: null as THREE.Texture | null },
+    uScreen: { value: new THREE.Vector2(1, 1) },
+    uNear: { value: 0.012 },
+    uDepthRange: { value: 1 },
+  };
+  const fireEffects = createFireEffects(effectScene, firePosition, hash(seed, 'fireflies'), cutUniforms);
   let fireNow: IslandFire | null = content.props.some((prop) => prop.kind === 'campfire') ? { x: hearth.x, z: hearth.z, strength: 1 } : null;
   const placeFire = (): void => {
     if (!fireNow) return;
@@ -882,7 +888,27 @@ export function createIslandView(canvas: HTMLCanvasElement, opts: IslandOptions 
       const timeSignal = timeAt(phase01, seconds);
       const grade = seasonGrade(gradeAt(timeSignal), seasonFrame(SUMMER, CLEAR));
       const strength = fireNow ? Math.max(0, Math.min(1, fireNow.strength)) : 0;
-      fireEffects.update(seconds, grade.glow, persp, fireNow && fireNow.flame !== false ? 0.45 + 0.55 * strength : 0);
+      cutUniforms.tDepth.value = town.depth;
+      cutUniforms.uScreen.value.set(town.draw.width, town.draw.height);
+      cutUniforms.uNear.value = eye.near;
+      cutUniforms.uDepthRange.value = eye.far - eye.near;
+      // 小灯 just behind the fire (farther from the eye, close to it on screen): the flame thins so
+      // she reads through it instead of vanishing behind a sheet of orange.
+      let seeThrough = 1;
+      if (hero && fireNow) {
+        const f = [firePosition.x - eye.eye[0], firePosition.y + 0.5 - eye.eye[1], firePosition.z - eye.eye[2]];
+        const h = [hero.x - eye.eye[0], hero.y + 0.55 - eye.eye[1], hero.z - eye.eye[2]];
+        const dot = (a: number[], b: readonly number[]): number => a[0]! * b[0]! + a[1]! * b[1]! + a[2]! * b[2]!;
+        const fz = dot(f, eye.forward), hz = dot(h, eye.forward);
+        if (hz > fz && fz > 0.1) {
+          const dx = dot(h, eye.right) / hz - dot(f, eye.right) / fz;
+          const dy = dot(h, eye.up) / hz - dot(f, eye.up) / fz;
+          const reach = 0.75 / fz; //            the flame's half-size, as a slope on screen
+          const near = 1 - Math.min(1, Math.max(0, (Math.hypot(dx, dy * 0.8) - reach * 0.6) / (reach * 0.8)));
+          seeThrough = 1 - 0.62 * near;
+        }
+      }
+      fireEffects.update(seconds, grade.glow, persp, fireNow && fireNow.flame !== false ? 0.45 + 0.55 * strength : 0, seeThrough);
       const paper = paperOf(seasonFrame(SUMMER, CLEAR));
       const su = surfaceUniforms;
       su.uTime.value = seconds;
@@ -1065,19 +1091,23 @@ export function createIslandView(canvas: HTMLCanvasElement, opts: IslandOptions 
 
 interface FireEffects {
   /** `size` 0 hides the flame, halo and motes; 1 is a full fire. */
-  update(seconds: number, glow: number, camera: THREE.Camera, size?: number): void;
+  update(seconds: number, glow: number, camera: THREE.Camera, size?: number, seeThrough?: number): void;
   moveTo(fire: THREE.Vector3): void;
   dispose(): void;
 }
 
-function createFireEffects(scene: THREE.Scene, start: THREE.Vector3, seed: number): FireEffects {
+type CutUniforms = { tDepth: { value: THREE.Texture | null }; uScreen: { value: THREE.Vector2 }; uNear: { value: number }; uDepthRange: { value: number } };
+
+function createFireEffects(scene: THREE.Scene, start: THREE.Vector3, seed: number, cut: CutUniforms): FireEffects {
+  const see = { value: 1 };
+  const cutFor = (bias: number): Record<string, { value: unknown }> => ({ ...cut, uBias: { value: bias }, uSeeThrough: see });
   const fire = start.clone();
   const haloGeometry = new THREE.PlaneGeometry(1, 1);
   const haloMaterial = new THREE.RawShaderMaterial({
     glslVersion: THREE.GLSL3,
     vertexShader: effectVertex,
     fragmentShader: haloFragment,
-    uniforms: { uGlow: { value: 0 } },
+    uniforms: { uGlow: { value: 0 }, ...cutFor(0.7) },
     transparent: true,
     blending: THREE.AdditiveBlending,
     side: THREE.DoubleSide,
@@ -1093,7 +1123,7 @@ function createFireEffects(scene: THREE.Scene, start: THREE.Vector3, seed: numbe
     glslVersion: THREE.GLSL3,
     vertexShader: effectVertex,
     fragmentShader: flameFragment,
-    uniforms: { uTime: { value: 0 }, uGlow: { value: 0 } },
+    uniforms: { uTime: { value: 0 }, uGlow: { value: 0 }, ...cutFor(0.4) },
     transparent: true,
     // Painted over, not added: on the bright dusk ground an additive flame burnt out to yellow-white.
     blending: THREE.NormalBlending,
@@ -1148,7 +1178,7 @@ function createFireEffects(scene: THREE.Scene, start: THREE.Vector3, seed: numbe
     glslVersion: THREE.GLSL3,
     vertexShader: particlesVertex,
     fragmentShader: particlesFragment,
-    uniforms: { uGlow: { value: 0 }, uTime: { value: 0 } },
+    uniforms: { uGlow: { value: 0 }, uTime: { value: 0 }, ...cutFor(0.15) },
     transparent: true,
     blending: THREE.AdditiveBlending,
     depthTest: false,
@@ -1165,7 +1195,8 @@ function createFireEffects(scene: THREE.Scene, start: THREE.Vector3, seed: numbe
       flame.position.set(fire.x, fire.y + 0.65, fire.z);
       geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(fire.x, fire.y + 1.1, fire.z), 8);
     },
-    update(seconds, glow, camera, size = 1) {
+    update(seconds, glow, camera, size = 1, seeThrough = 1) {
+      see.value = seeThrough;
       const on = size > 0.01;
       halo.visible = flame.visible = particles.visible = on;
       if (!on) return;

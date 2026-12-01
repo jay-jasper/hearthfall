@@ -285,6 +285,9 @@ const handle = (events: GameEvent[]): void => {
   for (const [item, n] of gained) hud.toast(`+${n} ${ITEMS[item].name}`, 'gain');
 };
 
+/** Camera yaw (degrees) the view is swinging to, so a worked prop is not between it and 小灯. */
+let swingTo: number | null = null;
+
 const frame = (now: number): void => {
   const dt = last === 0 ? 0 : Math.min(0.1, (now - last) / 1000);
   last = now;
@@ -307,10 +310,28 @@ const frame = (now: number): void => {
   const column = columnAt(world, world.player.x, world.player.z);
   const ground = (column >= 0 ? world.height[column]! : 1) * CELL_H;
   const eye = view.eye();
-  if (eye) view.setOccluders(occludingProps(world, eye, ground + 0.7).map((prop) => prop.id));
-  view.setFocus(world.player.x, ground + 0.75, world.player.z);
   const action = game.action;
   const working = action && !moving && action.verb !== 'place' ? action : null;
+  if (eye) {
+    const blocking = occludingProps(world, eye, ground + 0.7);
+    // The prop being worked on never hollows into an ink shell: the camera swings round to the
+    // side instead, so the swing and the tree are both in view.
+    const target = working ? world.props.find((prop) => prop.id === working.target) : undefined;
+    if (target && blocking.includes(target) && swingTo === null) {
+      const tx = target.x - world.player.x, tz = target.z - world.player.z;
+      const yaw = (view.yaw() * Math.PI) / 180;
+      const fx = -Math.sin(yaw), fz = -Math.cos(yaw);
+      const side = tz * fx - tx * fz >= 0 ? 1 : -1; //  the perpendicular nearer the current view
+      swingTo = (Math.atan2(-tz * side, tx * side) * 180) / Math.PI;
+    }
+    view.setOccluders(blocking.filter((prop) => prop !== target).map((prop) => prop.id));
+  }
+  if (swingTo !== null) {
+    const diff = ((((swingTo - view.yaw()) % 360) + 540) % 360) - 180;
+    if (!working || Math.abs(diff) < 2) swingTo = null;
+    else view.yawBy(Math.sign(diff) * Math.min(Math.abs(diff), 140 * dt));
+  }
+  view.setFocus(world.player.x, ground + 0.75, world.player.z);
   view.setHero({
     x: world.player.x,
     y: ground,

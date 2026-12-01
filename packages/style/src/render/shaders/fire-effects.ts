@@ -6,9 +6,12 @@ in vec2 uv;
 uniform mat4 modelViewMatrix;
 uniform mat4 projectionMatrix;
 out vec2 vUv;
+out float vLin;
 void main(){
   vUv = uv;
-  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  vec4 view = modelViewMatrix * vec4(position, 1.0);
+  vLin = -view.z;
+  gl_Position = projectionMatrix * view;
 }
 `;
 
@@ -16,6 +19,20 @@ export const haloFragment = /* glsl */ `
 precision highp float;
 in vec2 vUv;
 uniform float uGlow;
+// The effects draw after the ink composite, straight onto the canvas; the scene's linear depth
+// still hides them behind anything nearer (小灯 in front of the fire). uBias pulls the effect toward
+// the eye so the fire's own logs and stones do not cut it.
+in float vLin;
+uniform sampler2D tDepth;
+uniform vec2 uScreen;
+uniform float uNear;
+uniform float uDepthRange;
+uniform float uBias;
+uniform float uSeeThrough;
+float sceneCut(){
+  float z = uNear + texture(tDepth, gl_FragCoord.xy / uScreen).x * uDepthRange;
+  return smoothstep(-0.12, 0.06, z - (vLin - uBias)) * uSeeThrough;
+}
 layout(location = 0) out vec4 oColor;
 void main(){
   vec2 p = (vUv - 0.5) * vec2(2.0, 1.55);
@@ -25,7 +42,7 @@ void main(){
   vec3 color = mix(vec3(1.0, 0.2, 0.025), vec3(1.0, 0.68, 0.24), exp(-r * 8.0));
   // Squared like the fire light: a faint warmth at dusk, the full pool of light at night.
   float g2 = uGlow * uGlow;
-  float a = haze * (0.03 + 0.22 * g2) + pool * g2;
+  float a = (haze * (0.03 + 0.22 * g2) + pool * g2) * sceneCut();
   oColor = vec4(color, a);
 }
 `;
@@ -35,6 +52,20 @@ precision highp float;
 in vec2 vUv;
 uniform float uTime;
 uniform float uGlow;
+// The effects draw after the ink composite, straight onto the canvas; the scene's linear depth
+// still hides them behind anything nearer (小灯 in front of the fire). uBias pulls the effect toward
+// the eye so the fire's own logs and stones do not cut it.
+in float vLin;
+uniform sampler2D tDepth;
+uniform vec2 uScreen;
+uniform float uNear;
+uniform float uDepthRange;
+uniform float uBias;
+uniform float uSeeThrough;
+float sceneCut(){
+  float z = uNear + texture(tDepth, gl_FragCoord.xy / uScreen).x * uDepthRange;
+  return smoothstep(-0.12, 0.06, z - (vLin - uBias)) * uSeeThrough;
+}
 layout(location = 0) out vec4 oColor;
 
 float tongue(vec2 p, float x, float width, float height, float bend, float phase){
@@ -65,7 +96,7 @@ void main(){
   float a = max(coverage, halo);
   color += vec3(1.0, 0.28, 0.035) * halo;
   color *= 1.0 + uGlow * 0.28;
-  oColor = vec4(min(color / max(a, 0.001), vec3(1.0)), a);
+  oColor = vec4(min(color / max(a, 0.001), vec3(1.0)), a * sceneCut());
 }
 `;
 
@@ -79,10 +110,12 @@ uniform mat4 modelViewMatrix;
 uniform mat4 projectionMatrix;
 out float vKind;
 out float vPhase;
+out float vLin;
 void main(){
   vec4 view = modelViewMatrix * vec4(position, 1.0);
   gl_Position = projectionMatrix * view;
   gl_PointSize = aSize * (265.0 / max(0.25, -view.z));
+  vLin = -view.z;
   vKind = aKind;
   vPhase = aPhase;
 }
@@ -94,6 +127,20 @@ in float vKind;
 in float vPhase;
 uniform float uGlow;
 uniform float uTime;
+// The effects draw after the ink composite, straight onto the canvas; the scene's linear depth
+// still hides them behind anything nearer (小灯 in front of the fire). uBias pulls the effect toward
+// the eye so the fire's own logs and stones do not cut it.
+in float vLin;
+uniform sampler2D tDepth;
+uniform vec2 uScreen;
+uniform float uNear;
+uniform float uDepthRange;
+uniform float uBias;
+uniform float uSeeThrough;
+float sceneCut(){
+  float z = uNear + texture(tDepth, gl_FragCoord.xy / uScreen).x * uDepthRange;
+  return smoothstep(-0.12, 0.06, z - (vLin - uBias)) * uSeeThrough;
+}
 layout(location = 0) out vec4 oColor;
 void main(){
   vec2 p = (gl_PointCoord - 0.5) * 2.0;
@@ -112,6 +159,6 @@ void main(){
     color = vec3(1.0, 0.35 + 0.34 * vPhase, 0.055);
     alpha = soft * uGlow * 0.72;
   }
-  oColor = vec4(color, alpha);
+  oColor = vec4(color, alpha * sceneCut());
 }
 `;
