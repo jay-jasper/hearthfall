@@ -45,6 +45,9 @@ export function propShape(prop: Prop): { top: number; pick: number; hide: number
     case 'burrow': return { top: 0.2, pick: 0.35, hide: 0 };
     case 'nest': return { top: 1.0, pick: 0.6, hide: 0.5 };
     case 'trap': return { top: 0.3, pick: 0.32, hide: 0 };
+    case 'chest': return { top: 0.6, pick: 0.42, hide: 0 };
+    case 'fence': return { top: 0.75, pick: 0.24, hide: 0 };
+    case 'hut': return { top: 2.5, pick: 1.45, hide: 1.4 };
   }
 }
 

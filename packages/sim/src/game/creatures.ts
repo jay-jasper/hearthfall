@@ -3,6 +3,7 @@
 // and combat both ways (wind-up, cooldown, armor, hit-stun, knockback, drops).
 // Deterministic like the rest of the sim: every roll is hash(), mobs tick in id order.
 
+import { builtProps } from './build';
 import { hash } from '@hearthfall/style/rand';
 import { ITEMS, type ItemId } from '../content/items';
 import { PLAYER_RADIUS, WALK_SPEED, moveBy } from '../player/move';
@@ -280,6 +281,7 @@ export function stepMobs(game: Game, events: GameEvent[]): void {
   for (const prop of game.world.props) {
     if (prop.kind === 'trap' && !prop.loot?.length) (traps ??= []).push(prop);
   }
+  walls = builtProps(game.world.props, game.nextId);
   for (const m of game.mobs.slice()) {
     const far = dist(m.x, m.z, p.x, p.z) > COMBAT.far;
     if (far && (n + m.id) % COMBAT.farTicks !== 0) continue;
@@ -499,18 +501,35 @@ function arrive(m: Mob): void {
   }
 }
 
-/** Moves on land only (creatures slip between props; only water stops them). */
+/** M6: what she built that creatures cannot pass (fences, the hut, chests), gathered once a tick. */
+let walls: readonly Prop[] = [];
+
+function walled(m: Mob, x: number, z: number): boolean {
+  const r = MOBS[m.kind].radius;
+  for (const w of walls) {
+    const min = w.radius + r;
+    const d2 = (w.x - x) ** 2 + (w.z - z) ** 2;
+    if (d2 >= min * min) continue;
+    // Already inside (put down on top of it): let it walk out.
+    if ((w.x - m.x) ** 2 + (w.z - m.z) ** 2 < min * min && d2 > (w.x - m.x) ** 2 + (w.z - m.z) ** 2) continue;
+    return true;
+  }
+  return false;
+}
+
+/** Moves on land only (creatures slip between props); water stops them, and from M6 her walls. */
 function step(game: Game, m: Mob, dx: number, dz: number): boolean {
-  if (land(game, m.x + dx, m.z + dz)) {
+  const ok = (x: number, z: number): boolean => land(game, x, z) && (walls.length === 0 || !walled(m, x, z));
+  if (ok(m.x + dx, m.z + dz)) {
     m.x += dx;
     m.z += dz;
     return true;
   }
-  if (land(game, m.x + dx, m.z)) {
+  if (ok(m.x + dx, m.z)) {
     m.x += dx;
     return true;
   }
-  if (land(game, m.x, m.z + dz)) {
+  if (ok(m.x, m.z + dz)) {
     m.z += dz;
     return true;
   }

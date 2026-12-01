@@ -29,7 +29,7 @@ export interface FoodDef {
 }
 
 /** What a placeable item turns into on the ground. */
-export type StructureKind = 'campfire' | 'firepit' | 'bench' | 'pot' | 'trap';
+export type StructureKind = 'campfire' | 'firepit' | 'bench' | 'pot' | 'trap' | 'chest' | 'fence' | 'hut';
 
 export interface ItemDef {
   id: ItemId;
@@ -83,9 +83,9 @@ export const ITEMS: Record<ItemId, ItemDef> = {
   firepit: { id: 'firepit', name: '石砌火坑', stack: 5, place: 'firepit', blurb: '石块围的火坑，装得下更多柴。' },
   bench: { id: 'bench', name: '手作台', stack: 1, place: 'bench', blurb: '站在旁边能做更多东西。' },
   pot: { id: 'pot', name: '咕嘟锅', stack: 1, place: 'pot', blurb: '自带炉膛的小锅，放四样食材，咕嘟一会儿就是一道菜。' },
-  chest: { id: 'chest', name: '储物箱', stack: 1, blurb: '放东西（建造在后续阶段）。' },
-  fence: { id: 'fence', name: '木栅栏', stack: 20, blurb: '围一圈（建造在后续阶段）。' },
-  hut: { id: 'hut', name: '小屋', stack: 1, blurb: '能住的小屋（建造在后续阶段）。' },
+  chest: { id: 'chest', name: '储物箱', stack: 1, place: 'chest', blurb: '木板钉的箱子，装得下九格东西。吃的放在里面坏得慢一半。' },
+  fence: { id: 'fence', name: '木栅栏', stack: 20, place: 'fence', blurb: '一根根挨着放就连成一道墙，生物过不去。' },
+  hut: { id: 'hut', name: '小屋', stack: 1, place: 'hut', blurb: '能住的小屋：门口挂着灯，夜雾进不来；在门口按 Z 不用草席也能睡，睡得更香。建好后会有邻居搬来。' },
   greens: { id: 'greens', name: '野菜', stack: 20, food: { hunger: 6, health: 1, mood: -2, spoil: 2, tags: { veg: 1 } }, blurb: '拔干草时偶尔带出来的嫩叶，生吃有点苦。' },
   egg: { id: 'egg', name: '鸟蛋', stack: 10, food: { hunger: 6, health: 0, mood: -8, spoil: 5, tags: { egg: 1 }, roast: 'roastegg' }, blurb: '阔叶树下捡树枝时偶尔捡到。生吃不太好。' },
   clam: { id: 'clam', name: '蛤蜊', stack: 10, food: { hunger: 8, health: -3, mood: -10, spoil: 1, tags: { meat: 1 }, roast: 'roastclam' }, blurb: '每天清早被浪推上沙滩。生的别吃。' },

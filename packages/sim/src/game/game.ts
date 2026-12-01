@@ -45,8 +45,11 @@ import { worldHash } from '../world/hash';
 import { COMBAT, TRAP, duskSpawn, fight, hostileNear, mobById, populate, rouse, stagger, stepMobs, unhome, type Mob, type MobKind } from './creatures';
 import { TEMP, WEATHER, falling, seasonOf, skyAt, stepTemp, stepWeather, wornWarmth, type Weather } from './climate';
 import { BIOME, type LootStack, type Prop, type World } from '../world/types';
+import { BUILD, DISMANTLE, builtProps, emptyStore, fenceLinks, frontOf, putIn, refundOf, snapSpot, turnToward } from './build';
 
-export type Verb = 'chop' | 'mine' | 'pick' | 'gather' | 'fuel' | 'place' | 'roast' | 'cook' | 'collect' | 'attack' | 'wreck';
+export type Verb = 'chop' | 'mine' | 'pick' | 'gather' | 'fuel' | 'place' | 'roast' | 'cook' | 'collect' | 'attack' | 'wreck'
+  // M6
+  | 'dismantle' | 'open';
 export type Note =
   | 'needAxe' | 'needPickaxe' | 'bagFull' | 'tooYoung' | 'nothingLeft' | 'cantPlace' | 'needBench'
   | 'missing' | 'later' | 'blocked' | 'noFuel' | 'fireFull' | 'basketFull' | 'bench'
@@ -56,7 +59,9 @@ export type Note =
   // M4
   | 'burrow' | 'nest' | 'noTarget' | 'frost' | 'freezing'
   // M5: sleep
-  | 'sleepDay' | 'needMat' | 'needFire' | 'tooScary' | 'wokeMorning' | 'wokeFire' | 'wokeCold' | 'wokeHungry' | 'wokeHurt';
+  | 'sleepDay' | 'needMat' | 'needFire' | 'tooScary' | 'wokeMorning' | 'wokeFire' | 'wokeCold' | 'wokeHungry' | 'wokeHurt'
+  // M6: building, the chest and the hut
+  | 'nearHome' | 'oneHut' | 'cantDismantle' | 'tooFar' | 'chestFull' | 'fence' | 'hut';
 
 export type GameEvent =
   | { type: 'gain'; item: ItemId; count: number }
@@ -84,7 +89,10 @@ export type GameEvent =
   // M5: she lay down on her bedroll, or woke up; a 草绳套 caught something.
   | { type: 'sleep'; asleep: boolean }
   | { type: 'snared'; id: number; trap: number; kind: MobKind }
-  | { type: 'wrecked'; id: number; kind: 'burrow' | 'nest' };
+  | { type: 'wrecked'; id: number; kind: 'burrow' | 'nest' }
+  // M6: a structure came down (what came back is in 'gain'), she opened a chest.
+  | { type: 'dismantled'; id: number; kind: Prop['kind'] }
+  | { type: 'opened'; id: number };
 
 export type Command =
   | { type: 'interact'; id: number }
@@ -99,7 +107,11 @@ export type Command =
   | { type: 'cook'; id: number; items: readonly ItemId[] }
   | { type: 'attack'; id: number }
   // M5: lie down on a bedroll from the bag (or get up again).
-  | { type: 'sleep' };
+  | { type: 'sleep' }
+  // M6: take a structure down; move a bag stack into a chest or a chest stack into the bag.
+  | { type: 'dismantle'; id: number }
+  | { type: 'store'; id: number; slot: number }
+  | { type: 'take'; id: number; index: number };
 
 export interface Action {
   verb: Verb;
@@ -149,8 +161,8 @@ export interface Game {
   temp: number;
   weather: Weather;
   // ---- M5 ----
-  /** Asleep: on which bedroll (it stays in the bag). */
-  sleep: { bed: ItemId } | null;
+  /** Asleep: on which bedroll (it stays in the bag), or (M6) in which hut (bed is then 'hut'). */
+  sleep: { bed: ItemId; hut?: number } | null;
 }
 
 export interface GameInput {
@@ -160,7 +172,7 @@ export interface GameInput {
 
 /** Gap between the player's body and the thing being worked. */
 export const REACH = 0.55;
-export const SWING: Record<Verb, number> = { chop: 0.6, mine: 0.7, pick: 0.5, gather: 0.5, fuel: 0.35, place: 0.4, roast: 1.2, cook: 0.8, collect: 0.5, attack: COMBAT.swing, wreck: 0.7 };
+export const SWING: Record<Verb, number> = { chop: 0.6, mine: 0.7, pick: 0.5, gather: 0.5, fuel: 0.35, place: 0.4, roast: 1.2, cook: 0.8, collect: 0.5, attack: COMBAT.swing, wreck: 0.7, dismantle: 0.8, open: 0.3 };
 const SLOWED: ReadonlySet<Verb> = new Set(['chop', 'mine', 'pick', 'gather']);
 
 /** Seconds per swing now: low mood makes gathering slower. */
@@ -168,7 +180,7 @@ export function swingTime(game: Game, verb: Verb): number {
   return SWING[verb] * (SLOWED.has(verb) && game.vitals.mood < LOW_MOOD ? LOW_MOOD_SLOW : 1);
 }
 /** Swings to fell, break or (M5) pull down: a burrow is stamped flat in 3, a 丝团巢 torn apart in 6. */
-export const HITS = { big: 5, small: 3, rock: 5, burrow: 3, nest: 6 } as const;
+export const HITS = { big: 5, small: 3, rock: 5, burrow: 3, nest: 6, hut: BUILD.hutHits } as const;
 /** What a torn-down 丝团巢 leaves: its silk. */
 export const NEST_SILK = 3;
 /** Days, all on the sim clock. */
@@ -178,7 +190,7 @@ export const FIRE = {
   firepit: { max: 360, start: 150 },
 } as const;
 /** Footprint of what can be placed. */
-export const PLACE_RADIUS: Record<StructureKind | 'sapling', number> = { campfire: 0.5, firepit: 0.55, bench: 0.45, pot: 0.45, trap: 0.22, sapling: 0.15 };
+export const PLACE_RADIUS: Record<StructureKind | 'sapling', number> = { campfire: 0.5, firepit: 0.55, bench: 0.45, pot: 0.45, trap: 0.22, chest: 0.36, fence: 0.2, hut: 1.5, sapling: 0.15 };
 const TREE_RADIUS = 0.38;
 const LOOSE: readonly ItemId[] = ['flint', 'stone', 'flint'];
 const FUEL_ORDER: readonly ItemId[] = ['log', 'board', 'twig', 'pinecone', 'grass', 'rot'];
@@ -264,6 +276,12 @@ export function verbFor(game: Game, prop: Prop): Verb | Note {
     case 'trap':
       // Something in it: take it out. Empty: fold it up and take it back.
       return prop.loot?.length ? 'collect' : 'pick';
+    case 'chest':
+      return 'open';
+    case 'fence':
+      return 'fence';
+    case 'hut':
+      return 'hut';
   }
 }
 
@@ -305,22 +323,40 @@ function fits(inv: Inventory, items: readonly [ItemId, number][]): boolean {
 }
 
 export function canPlace(game: Game, kind: StructureKind | 'sapling', x: number, z: number): boolean {
+  return placeBlock(game, kind, x, z) === null;
+}
+
+/**
+ * Why `kind` cannot go at (x, z), or null when it can. The spot is taken as given (the page and the
+ * place command snap it first). Not on water, not on anything else, not on 小灯; from M6 not within
+ * BUILD.homeGap of a burrow or 丝团巢 (a snare may), and only one 小屋.
+ */
+export function placeBlock(game: Game, kind: StructureKind | 'sapling', x: number, z: number): Note | null {
   const world = game.world;
   const r = PLACE_RADIUS[kind];
-  for (let k = 0; k <= 8; k++) {
-    const a = (k / 8) * Math.PI * 2;
-    const sx = k === 8 ? x : x + Math.cos(a) * r;
-    const sz = k === 8 ? z : z + Math.sin(a) * r;
+  // A hut's footprint is square; sample round its corners too.
+  const ring = kind === 'hut' ? 16 : 8;
+  for (let k = 0; k <= ring; k++) {
+    const a = (k / ring) * Math.PI * 2;
+    const sx = k === ring ? x : x + Math.cos(a) * r;
+    const sz = k === ring ? z : z + Math.sin(a) * r;
     const i = columnAt(world, sx, sz);
-    if (i < 0 || world.water[i]) return false;
+    if (i < 0 || world.water[i]) return 'cantPlace';
   }
+  const built = kind !== 'sapling' && kind !== 'trap';
   for (const p of world.props) {
+    if (kind === 'hut' && p.kind === 'hut') return 'oneHut';
+    if (built && (p.kind === 'burrow' || p.kind === 'nest')) {
+      const gap = BUILD.homeGap + r;
+      if ((p.x - x) ** 2 + (p.z - z) ** 2 < gap * gap) return 'nearHome';
+    }
     const min = r + Math.max(p.radius, p.kind === 'grass' ? 0.2 : 0.15) + 0.05;
     if (Math.abs(p.x - x) > min || Math.abs(p.z - z) > min) continue;
-    if ((p.x - x) ** 2 + (p.z - z) ** 2 < min * min) return false;
+    if ((p.x - x) ** 2 + (p.z - z) ** 2 < min * min) return 'cantPlace';
   }
   const pr = r + PLAYER_RADIUS;
-  return (world.player.x - x) ** 2 + (world.player.z - z) ** 2 >= pr * pr;
+  if ((world.player.x - x) ** 2 + (world.player.z - z) ** 2 < pr * pr) return 'cantPlace';
+  return null;
 }
 
 export function benchNear(game: Game): boolean {
@@ -357,6 +393,12 @@ export function lights(game: Game): Light[] {
   const out: Light[] = [];
   for (const p of game.world.props) {
     if ((p.kind === 'campfire' || p.kind === 'firepit') && (p.fuel ?? 0) > 0) out.push({ x: p.x, z: p.z, radius: lightRadius(p), id: p.id });
+  }
+  // M6: the lantern by a hut's door never goes out.
+  for (const p of builtProps(game.world.props, game.nextId)) {
+    if (p.kind !== 'hut') continue;
+    const at = frontOf(p, 1.3);
+    out.push({ x: at.x, z: at.z, radius: BUILD.hutLight, id: p.id });
   }
   const hand = game.inv.hand;
   if (hand && ITEMS[hand.item].light) out.push({ x: game.world.player.x, z: game.world.player.z, radius: ITEMS[hand.item].light!, id: -1 });
@@ -422,11 +464,40 @@ function apply(game: Game, c: Command, events: GameEvent[]): void {
     case 'place': {
       const s = inv.slots[c.slot];
       const kind = s && c.slot < bagSize(inv) ? ITEMS[s.item].place : undefined;
-      if (!kind || !canPlace(game, kind, c.x, c.z)) {
+      if (!kind) {
         events.push({ type: 'note', note: 'cantPlace' });
         return;
       }
-      game.action = { verb: 'place', target: -1, x: c.x, z: c.z, slot: c.slot, t: 0, stuck: 0, lastGap: Infinity };
+      // M6: structures land on the half-column grid.
+      const at = snapSpot(kind, c.x, c.z);
+      const block = placeBlock(game, kind, at.x, at.z);
+      if (block) {
+        events.push({ type: 'note', note: block });
+        return;
+      }
+      game.action = { verb: 'place', target: -1, x: at.x, z: at.z, slot: c.slot, t: 0, stuck: 0, lastGap: Infinity };
+      return;
+    }
+    case 'dismantle': {
+      const prop = propById(game, c.id);
+      const block = prop ? dismantleBlock(game, prop) : 'cantDismantle';
+      if (block) {
+        events.push({ type: 'note', note: block });
+        return;
+      }
+      game.action = { verb: 'dismantle', target: prop!.id, t: 0, stuck: 0, lastGap: Infinity };
+      return;
+    }
+    case 'store':
+    case 'take': {
+      const chest = propById(game, c.id);
+      if (!chest || chest.kind !== 'chest') return;
+      if (!chestNear(game, chest)) {
+        events.push({ type: 'note', note: 'tooFar' });
+        return;
+      }
+      if (c.type === 'store') store(game, chest, c.slot, events);
+      else take(game, chest, c.index, events);
       return;
     }
     case 'eat':
@@ -474,7 +545,9 @@ function apply(game: Game, c: Command, events: GameEvent[]): void {
       const prop = propById(game, c.id);
       if (!prop) return;
       const verb = verbFor(game, prop);
-      if (verb === 'chop' || verb === 'mine' || verb === 'pick' || verb === 'gather' || verb === 'collect' || verb === 'wreck') {
+      if (verb === 'open') {
+        // Walk over and lift the lid (the page opens the chest panel on 'opened').
+      } else if (verb === 'chop' || verb === 'mine' || verb === 'pick' || verb === 'gather' || verb === 'collect' || verb === 'wreck') {
         if (!fits(inv, yieldOf(game, prop, verb))) {
           events.push({ type: 'note', note: 'bagFull' });
           return;
@@ -574,11 +647,18 @@ export function bedIn(game: Game): ItemId | null {
 export function sleepBlock(game: Game): Note | null {
   const part = partOf(game.world.time);
   if (part !== 'dusk' && part !== 'night') return 'sleepDay';
+  if (hutNear(game)) return hostileNear(game) ? 'tooScary' : null;
   if (!bedIn(game)) return 'needMat';
   const { x, z } = game.world.player;
   if (!campfireLight(game, x, z)) return 'needFire';
   if (hostileNear(game)) return 'tooScary';
   return null;
+}
+
+/** M6: the hut she is standing at (close enough to go in and sleep), if any. */
+export function hutNear(game: Game): Prop | undefined {
+  const { x, z } = game.world.player;
+  return game.world.props.find((p) => p.kind === 'hut' && Math.hypot(p.x - x, p.z - z) - p.radius - PLAYER_RADIUS <= BUILD.hutReach);
 }
 
 function lieDown(game: Game, events: GameEvent[]): void {
@@ -588,15 +668,19 @@ function lieDown(game: Game, events: GameEvent[]): void {
     return;
   }
   game.action = null;
-  game.sleep = { bed: bedIn(game)! };
+  const hut = hutNear(game);
+  game.sleep = hut ? { bed: 'hut', hut: hut.id } : { bed: bedIn(game)! };
   events.push({ type: 'sleep', asleep: true });
+  if (hut) events.push({ type: 'changed', id: hut.id });
 }
 
 /** Gets her up. `why` adds a note (morning, the fire going out, the cold, hunger, a bite). */
 export function wake(game: Game, events: GameEvent[], why?: Note): void {
   if (!game.sleep) return;
+  const hut = game.sleep.hut;
   game.sleep = null;
   events.push({ type: 'sleep', asleep: false });
+  if (hut !== undefined) events.push({ type: 'changed', id: hut });
   if (why) events.push({ type: 'note', note: why });
 }
 
@@ -606,6 +690,7 @@ function dream(game: Game, events: GameEvent[]): void {
   if (part === 'dawn' || part === 'day') {
     const bed = game.sleep!.bed;
     wake(game, events, 'wokeMorning');
+    if (bed === 'hut') return; // the hut's own bed does not wear out
     for (let i = 0; i < bagSize(game.inv); i++) {
       const s = game.inv.slots[i];
       if (!s || s.item !== bed) continue;
@@ -619,7 +704,7 @@ function dream(game: Game, events: GameEvent[]): void {
     return;
   }
   const { x, z } = game.world.player;
-  if (!campfireLight(game, x, z)) wake(game, events, 'wokeFire');
+  if (game.sleep!.hut === undefined && !campfireLight(game, x, z)) wake(game, events, 'wokeFire');
   else if (game.temp < TEMP.freeze) wake(game, events, 'wokeCold');
   else if (game.vitals.hunger <= 0) wake(game, events, 'wokeHungry');
 }
@@ -689,6 +774,15 @@ function work(game: Game, action: Action, events: GameEvent[]): void {
 function swing(game: Game, action: Action, prop: Prop, events: GameEvent[]): void {
   const inv = game.inv;
   const verb = action.verb;
+  if (verb === 'open') {
+    events.push({ type: 'opened', id: prop.id });
+    game.action = null;
+    return;
+  }
+  if (verb === 'dismantle') {
+    dismantle(game, prop, events);
+    return;
+  }
   if (verb === 'fuel') {
     feed(game, prop, events);
     game.action = null;
@@ -850,9 +944,91 @@ function place(game: Game, action: Action, events: GameEvent[]): void {
         ? { id, kind, x: action.x!, z: action.z!, radius: 0, ...(worn !== undefined && worn < TRAP.uses ? { hits: TRAP.uses - worn } : {}) }
         : { id, kind, x: action.x!, z: action.z!, radius: PLACE_RADIUS[kind] * 0.9, ...(kind === 'campfire' || kind === 'firepit' ? { fuel: FIRE[kind].start } : {}) };
   if (item === 'pinecone') prop.species = 'pine';
+  // M6: a chest's lid and a hut's door face her as she puts it down; a chest comes empty.
+  if (kind === 'chest' || kind === 'hut') prop.turn = turnToward(prop.x, prop.z, game.world.player.x, game.world.player.z);
+  if (kind === 'chest') prop.store = emptyStore();
+  if (kind === 'fence') prop.radius = 0.19;
   game.world.props.push(prop);
   events.push({ type: 'spend', item, count: 1 }, { type: 'added', id });
+  // Posts next to it grow a rail toward the new one.
+  if (kind === 'fence') for (const n of fenceLinks(game.world.props, prop)) events.push({ type: 'changed', id: n.id });
   game.action = null;
+}
+
+// ---------------------------------------------------------------- M6: taking down, the chest
+
+/** Why this cannot be taken down now, or null. */
+export function dismantleBlock(game: Game, prop: Prop): Note | null {
+  if (!DISMANTLE.has(prop.kind)) return 'cantDismantle';
+  if (prop.kind === 'pot' && prop.dish) return 'potBusy';
+  if (!fits(game.inv, refundOf(prop.kind as ItemId))) return 'bagFull';
+  return null;
+}
+
+function dismantle(game: Game, prop: Prop, events: GameEvent[]): void {
+  const block = dismantleBlock(game, prop);
+  if (block) {
+    events.push({ type: 'note', note: block });
+    game.action = null;
+    return;
+  }
+  events.push({ type: 'hit', id: prop.id, verb: 'dismantle' });
+  if (prop.kind === 'hut') {
+    prop.hits = (prop.hits ?? 0) + 1;
+    if (prop.hits < HITS.hut) {
+      events.push({ type: 'changed', id: prop.id });
+      return;
+    }
+  }
+  for (const [item, n] of refundOf(prop.kind as ItemId)) {
+    addItem(game.inv, item, n);
+    events.push({ type: 'gain', item, count: n });
+  }
+  remove(game, prop.id);
+  events.push({ type: 'removed', id: prop.id }, { type: 'dismantled', id: prop.id, kind: prop.kind });
+  // What was in a chest spills out in a bundle where it stood.
+  const loot = (prop.store ?? []).filter((s): s is LootStack => s !== null);
+  if (loot.length) {
+    const id = game.nextId++;
+    game.world.props.push({ id, kind: 'drop', x: prop.x, z: prop.z, radius: 0, loot });
+    events.push({ type: 'added', id });
+  }
+  if (prop.kind === 'fence') for (const n of fenceLinks(game.world.props, prop)) events.push({ type: 'changed', id: n.id });
+  game.action = null;
+}
+
+export function chestNear(game: Game, chest: Prop): boolean {
+  const p = game.world.player;
+  return Math.hypot(chest.x - p.x, chest.z - p.z) - chest.radius - PLAYER_RADIUS <= BUILD.chestReach;
+}
+
+function store(game: Game, chest: Prop, slot: number, events: GameEvent[]): void {
+  const inv = game.inv;
+  const s = slot < bagSize(inv) ? inv.slots[slot] : null;
+  if (!s) return;
+  chest.store ??= emptyStore();
+  const left = putIn(chest.store, s);
+  if (left === s.count) {
+    events.push({ type: 'note', note: 'chestFull' });
+    return;
+  }
+  const moved = s.count - left;
+  if (left > 0) s.count = left;
+  else inv.slots[slot] = null;
+  events.push({ type: 'spend', item: s.item, count: moved }, { type: 'changed', id: chest.id });
+}
+
+function take(game: Game, chest: Prop, index: number, events: GameEvent[]): void {
+  const s = chest.store?.[index];
+  if (!s) return;
+  const left = addItem(game.inv, s.item, s.count, s.durability, s.fresh);
+  if (left === s.count) {
+    events.push({ type: 'note', note: 'bagFull' });
+    return;
+  }
+  events.push({ type: 'gain', item: s.item, count: s.count - left }, { type: 'changed', id: chest.id });
+  if (left > 0) s.count = left;
+  else chest.store![index] = null;
 }
 
 function remove(game: Game, id: number): void {
@@ -950,6 +1126,8 @@ export function gameHash(game: Game): number {
     h = hash(h, p.id, p.kind, p.stage ?? '', p.picked ? 1 : 0, p.loose ?? 3, p.hits ?? 0, Math.round((p.next ?? -1) * 20), Math.round((p.fuel ?? 0) * 20));
     if (p.dish) h = hash(h, p.dish);
     for (const s of p.loot ?? []) h = hash(h, s.item, s.count, s.durability ?? -1, Math.round((s.fresh ?? 1) * 1e4));
+    if (p.turn !== undefined) h = hash(h, p.turn);
+    for (const s of p.store ?? []) h = hash(h, s ? s.item : '-', s?.count ?? 0, s?.durability ?? -1, Math.round((s?.fresh ?? 1) * 1e4));
   }
   const inv = game.inv;
   for (const s of [...inv.slots, inv.hand, inv.body]) h = hash(h, s ? s.item : '-', s ? s.count : 0, s?.durability ?? -1, Math.round((s?.fresh ?? 1) * 1e4));
@@ -963,7 +1141,7 @@ export function gameHash(game: Game): number {
     h = hash(h, m.id, m.kind, m.state, Math.round(m.x * 1000), Math.round(m.z * 1000), Math.round(m.hp * 100), m.hidden ? 1 : 0, Math.round(m.cool * 20));
   }
   h = hash(h, Math.round(game.temp * 100), game.weather.kind, Math.round(game.weather.amount * 1000), Math.round(game.stun * 20), game.season);
-  h = hash(h, game.sleep ? game.sleep.bed : '-');
+  h = hash(h, game.sleep ? game.sleep.bed : '-', game.sleep?.hut ?? -1);
   return h >>> 0;
 }
 
@@ -1047,12 +1225,25 @@ function spoil(game: Game, events: GameEvent[]): void {
     if (left > 0) inv.slots[i] = { item: 'rot', count: left };
     events.push({ type: 'spoiled', item, count });
   }
+  // M6: food in a chest keeps twice as long, and goes off in its own slot.
+  for (const p of builtProps(game.world.props, game.nextId)) {
+    if (p.kind !== 'chest' || !p.store) continue;
+    for (let i = 0; i < p.store.length; i++) {
+      const s = p.store[i];
+      if (!s || s.fresh === undefined) continue;
+      s.fresh -= spoilPerTick(s.item, TICK) * BUILD.chestSpoil;
+      if (s.fresh > 0) continue;
+      p.store[i] = { item: 'rot', count: s.count };
+      events.push({ type: 'changed', id: p.id });
+    }
+  }
 }
 
 // ---------------------------------------------------------------- M3: vitals, mist, ghost
 
 function campfireLight(game: Game, x: number, z: number): boolean {
-  return inLight(lights(game).filter((l) => l.id >= 0), x, z);
+  // Fires only: a torch, or (M6) a hut's lantern, keeps the mist off but does not warm her.
+  return inLight(lights(game).filter((l) => l.id >= 0 && propById(game, l.id)?.kind !== 'hut'), x, z);
 }
 
 function live(game: Game, events: GameEvent[]): void {
@@ -1069,8 +1260,9 @@ function live(game: Game, events: GameEvent[]): void {
   let mood = 0;
   const night = partOf(game.world.time) === 'night';
   const byFire = campfireLight(game, x, z);
+  const inHut = game.sleep?.hut !== undefined;
   if (asleep) {
-    mood += SLEEP.mood;
+    mood += SLEEP.mood * (inHut ? BUILD.hutMood : 1);
     if (v.hunger > 0) v.health = Math.min(VITALS.health, v.health + SLEEP.health * TICK);
   }
   if (night && !byFire) mood += RATES.moodNight;
@@ -1082,7 +1274,7 @@ function live(game: Game, events: GameEvent[]): void {
   v.mood = clamp(v.mood + mood * TICK, 0, VITALS.mood);
   // M4: body temperature, and the cold below 5°.
   const before = game.temp;
-  game.temp = stepTemp(game.temp, { season: game.season, part: partOf(game.world.time), weather: game.weather, byFire, worn: wornWarmth(game.inv.body), bed: asleep ? ITEMS[game.sleep!.bed].bed?.warmth ?? 0 : 0 });
+  game.temp = stepTemp(game.temp, { season: game.season, part: partOf(game.world.time), weather: game.weather, byFire: byFire || inHut, worn: wornWarmth(game.inv.body), bed: asleep ? (inHut ? BUILD.hutWarmth : ITEMS[game.sleep!.bed].bed?.warmth ?? 0) : 0 });
   if (game.temp < TEMP.freeze) {
     if (before >= TEMP.freeze) events.push({ type: 'note', note: 'freezing' });
     v.health -= TEMP.damage * TICK;

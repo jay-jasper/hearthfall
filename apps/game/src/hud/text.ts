@@ -43,6 +43,13 @@ export const NOTE: Record<Note, string> = {
   wokeCold: '太冷了，小灯醒了过来',
   wokeHungry: '饿醒了',
   wokeHurt: '被咬醒了！',
+  nearHome: '离兔子洞或丝团巢太近了（要隔 3 格）',
+  oneHut: '岛上已经有一座小屋了',
+  cantDismantle: '这个拆不了',
+  tooFar: '离储物箱太远了',
+  chestFull: '储物箱满了',
+  fence: '木栅栏：一根根挨着放就连成墙。右键拆掉',
+  hut: '小屋：黄昏后站在门口按 Z 进屋睡觉（不用草席）。右键拆掉',
 };
 
 export const MOB_NAME: Record<MobKind, string> = {
@@ -63,6 +70,8 @@ export const VERB: Record<Verb, string> = {
   collect: '盛出',
   attack: '攻击',
   wreck: '拆',
+  dismantle: '拆掉',
+  open: '打开',
 };
 
 export const NAME: Record<PropKind, string> = {
@@ -80,6 +89,9 @@ export const NAME: Record<PropKind, string> = {
   burrow: '兔子洞',
   nest: '丝团巢',
   trap: '草绳套',
+  chest: '储物箱',
+  fence: '木栅栏',
+  hut: '小屋',
 };
 
 /** What a verb on a prop gets you, for the hover hint. */
@@ -98,7 +110,8 @@ export function actionHint(kind: PropKind, verb: Verb, stage?: string): string {
   if (kind === 'trap' && verb === 'collect') return '取下套住的兔子（小肉）';
   if (kind === 'trap') return '收起草绳套';
   if (verb === 'collect') return '盛出做好的菜';
+  if (kind === 'chest' && verb === 'open') return '打开储物箱';
   return VERB[verb];
 }
 
-export const HELP = 'WASD 走动 · 左键点东西采集/添柴、点生物攻击 · 空格 对最近的东西动手 · F 攻击最近的生物 · 1–0 用快捷栏（点食物就吃）· E 吃 · R 在火边烤 · Z 在火边睡觉 · K 存档 · L 读档 · C 合成 · Esc 取消 · 右键拖动转镜头，滚轮远近';
+export const HELP = 'WASD 走动 · 左键点东西采集/添柴、点生物攻击 · 空格 对最近的东西动手 · F 攻击最近的生物 · 1–0 用快捷栏（点食物就吃）· E 吃 · R 在火边烤 · Z 在火边或小屋门口睡觉 · 右键点（或 X）拆掉自己造的东西 · K 存档 · L 读档 · C 合成 · Esc 取消 · 右键拖动转镜头，滚轮远近';

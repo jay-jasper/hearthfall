@@ -157,5 +157,8 @@ function checkShape(body: SaveBody): string | null {
   if (!num(g.nextId) || (g.nextId ?? 0) <= last) return 'nextId';
   if (!Array.isArray(g.mobs) || !g.mobs.every((m) => m && num(m.id) && m.kind in MOBS && num(m.x) && num(m.z) && num(m.hp))) return 'mobs';
   if (g.sleep && !isItem(g.sleep.bed)) return 'sleep';
+  for (const p of body.props) {
+    if (p.store !== undefined && (!Array.isArray(p.store) || !p.store.every(stackOk))) return `chest ${p.id}`;
+  }
   return null;
 }

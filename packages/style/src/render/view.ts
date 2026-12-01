@@ -8,9 +8,10 @@ import { hash } from '@/core/rand';
 import { meshBounds, parseColor, type MeshData } from '@/gen/mesh';
 import { heroBedMesh, heroMatrices, heroParts, heroWornMesh, type HeroPose, type HeroWorn } from '@/island/hero';
 import { burrowMesh, creatureMatrix, creatureMesh, nestMesh, trapMesh, type CreatureKind } from '@/island/creatures';
+import { chestMesh, fenceMesh, gridMesh, hutMesh } from '@/island/build';
 import type { Mat4 } from '@/core/mat4';
 import { benchMesh, berryBushMesh, broadleafMesh, clamMesh, dropMesh, firepitMesh, hearthMesh, heldToolMesh, pineMesh, potMesh, rockMesh, saplingMesh, stumpMesh, type HeldTool, type PotState } from '@/island/props';
-import { compose, rotationY, scaling, translation } from '@/core/mat4';
+import { compose, rotationY, translation } from '@/core/mat4';
 import { chunkMesh, islandHeights, lookout, renderHeightAt, treeSites, tuftMesh } from '@/island/terrain';
 import { seasonAt, type WeatherSignal } from '@/life/season';
 import { createPrecip } from './precip';
@@ -55,7 +56,9 @@ export interface IslandStats {
 
 export interface IslandProp {
   id: number;
-  kind: 'tree' | 'rock' | 'grass' | 'berry' | 'campfire' | 'firepit' | 'bench' | 'stump' | 'pot' | 'clam' | 'drop' | 'burrow' | 'nest' | 'trap';
+  kind: 'tree' | 'rock' | 'grass' | 'berry' | 'campfire' | 'firepit' | 'bench' | 'stump' | 'pot' | 'clam' | 'drop' | 'burrow' | 'nest' | 'trap'
+    // M6: what she builds.
+    | 'chest' | 'fence' | 'hut';
   x: number;
   z: number;
   species?: 'broadleaf' | 'pine';
@@ -69,8 +72,12 @@ export interface IslandProp {
   pot?: PotState;
   /** M5 草绳套: something caught in it. */
   sprung?: boolean;
-  /** M5 burrows and 丝团巢 being torn down: 0 whole … 1 gone. */
+  /** M5 burrows and 丝团巢 being torn down: 0 whole … 1 gone. M6: a 小屋 being taken down. */
   damage?: number;
+  /** M6 储物箱 and 小屋: quarter turns the front faces (0 is +z). */
+  turn?: number;
+  /** M6 木栅栏: offsets to the posts it joins. */
+  links?: readonly (readonly [number, number])[];
 }
 
 /** M4: a creature to draw this frame. Ones not in the latest list are not drawn. */
@@ -133,10 +140,14 @@ export interface IslandFire {
 
 /** A placement preview: drawn as a hollow ink shell, tinted red where it cannot go. */
 export interface IslandGhost {
-  kind: 'campfire' | 'firepit' | 'bench' | 'pot' | 'trap' | 'sapling';
+  kind: 'campfire' | 'firepit' | 'bench' | 'pot' | 'trap' | 'sapling' | 'chest' | 'fence' | 'hut';
   x: number;
   z: number;
   ok: boolean;
+  /** M6: quarter turns for a chest's latch or a hut's door. */
+  turn?: number;
+  /** M6: the half-column grid under it (structures; not saplings and snares). */
+  grid?: boolean;
 }
 
 export interface IslandContent {
@@ -589,9 +600,15 @@ export function createIslandView(canvas: HTMLCanvasElement, opts: IslandOptions 
         return nestMesh(prop.x, prop.z, gy, prop.id, prop.damage ?? 0);
       case 'trap':
         return trapMesh(prop.x, prop.z, gy, prop.id, prop.sprung === true);
+      case 'chest':
+        return chestMesh(prop.x, prop.z, gy, prop.turn ?? 0);
+      case 'fence':
+        return fenceMesh(prop.x, prop.z, gy, prop.links ?? [], prop.id);
+      case 'hut':
+        return hutMesh(prop.x, prop.z, gy, prop.turn ?? 0, prop.lit === true, prop.damage ?? 0);
     }
   };
-  const fades = (prop: IslandProp): boolean => prop.kind === 'tree' ? prop.stage !== 'sapling' : prop.kind === 'rock' || prop.kind === 'berry' || prop.kind === 'bench';
+  const fades = (prop: IslandProp): boolean => prop.kind === 'tree' ? prop.stage !== 'sapling' : prop.kind === 'rock' || prop.kind === 'berry' || prop.kind === 'bench' || prop.kind === 'hut';
 
   const putProp = (key: string, pool: PoolMesh, prop: IslandProp): void => {
     const mesh = meshFor(prop);
@@ -702,7 +719,7 @@ export function createIslandView(canvas: HTMLCanvasElement, opts: IslandOptions 
   heroPool.pool.put('hero-quilt', 1, heroBedMesh('quilt'), quiltSlot);
   // Placement previews, built once at the origin and moved by their slot.
   const ghostSlots = new Map<IslandGhost['kind'], number>();
-  for (const kind of ['campfire', 'firepit', 'bench', 'pot', 'trap', 'sapling'] as const) {
+  for (const kind of ['campfire', 'firepit', 'bench', 'pot', 'trap', 'sapling', 'chest', 'fence', 'hut'] as const) {
     const slot = slots.alloc(true);
     ghostSlots.set(kind, slot);
     slots.setVisible(slot, false);
@@ -711,8 +728,17 @@ export function createIslandView(canvas: HTMLCanvasElement, opts: IslandOptions 
         : kind === 'bench' ? benchMesh(0, 0, 0, 0.3)
           : kind === 'pot' ? potMesh(0, 0, 0)
             : kind === 'trap' ? trapMesh(0, 0, 0, 1, false)
-            : saplingMesh(0, 0, 0, true, 1);
+              : kind === 'chest' ? chestMesh(0, 0, 0, 0)
+                : kind === 'fence' ? fenceMesh(0, 0, 0, [[0, 0.5], [0, -0.5]], 1)
+                  : kind === 'hut' ? hutMesh(0, 0, 0, 0, false)
+                    : saplingMesh(0, 0, 0, true, 1);
     heroPool.pool.put(`ghost-${kind}`, 1, mesh, slot);
+  }
+  // M6: the placement grid, one for small things and a wider one for the hut.
+  const gridSlots = { small: slots.alloc(true), hut: slots.alloc(true) };
+  for (const [size, slot] of Object.entries(gridSlots)) {
+    slots.setVisible(slot, false);
+    heroPool.pool.put(`ghost-grid-${size}`, 1, gridMesh(size === 'hut' ? 3 : 1.5), slot);
   }
   world.add(heroPool.mesh);
   world.add(heroRim);
@@ -821,6 +847,7 @@ export function createIslandView(canvas: HTMLCanvasElement, opts: IslandOptions 
   let lastMs = 0;
   let hero: HeroPose | null = null;
   let ghostNow = 0;
+  let heroHidden = false;
   let survival: IslandSurvival = { lights: [], night: 0, near: 0, low: 0 };
   let blockIds = new Set<number>();
   let eyeNow: EyeFrame | null = null;
@@ -878,8 +905,13 @@ export function createIslandView(canvas: HTMLCanvasElement, opts: IslandOptions 
     }
     ghostNow = ghost;
     const asleep = hero.act === 'sleep';
+    const hidden = hero.hidden === true;
+    if (hidden !== heroHidden) {
+      heroHidden = hidden;
+      for (const slot of heroSlots.values()) slots.setVisible(slot, !hidden);
+    }
     for (const [slot, kind] of [[bedSlot, 'mat'], [quiltSlot, 'quilt']] as const) {
-      const on = asleep && (hero.bed ?? 'mat') === kind;
+      const on = asleep && !hidden && (hero.bed ?? 'mat') === kind;
       slots.setVisible(slot, on);
       if (on) slots.setMatrix(slot, compose(translation(hero.x, hero.y, hero.z), rotationY(hero.yaw)));
     }
@@ -1033,14 +1065,21 @@ export function createIslandView(canvas: HTMLCanvasElement, opts: IslandOptions 
       placeFire();
     },
     setGhost(ghost) {
+      const gy = ghost ? renderHeightAt(heights, dims, ghost.x, ghost.z) : 0;
       for (const [kind, slot] of ghostSlots) {
         const on = ghost?.kind === kind;
         slots.setVisible(slot, on);
         if (!on || !ghost) continue;
-        const gy = renderHeightAt(heights, dims, ghost.x, ghost.z);
-        slots.setMatrix(slot, compose(translation(ghost.x, gy, ghost.z), scaling(1)));
-        // A hollow ink shell; where it cannot go, hollowed almost to nothing.
-        slots.setParams(slot, 1, 0, ghost.ok ? 0.7 : 0.97, 0);
+        slots.setMatrix(slot, compose(translation(ghost.x, gy, ghost.z), rotationY(((ghost.turn ?? 0) * Math.PI) / 2)));
+        // A hollow ink shell; where it cannot go, the shell turns red (slot param b = -1).
+        slots.setParams(slot, 1, ghost.ok ? 0 : -1, 0.62, 0);
+      }
+      for (const [size, slot] of Object.entries(gridSlots)) {
+        const on = !!ghost?.grid && (size === 'hut') === (ghost.kind === 'hut');
+        slots.setVisible(slot, on);
+        if (!on || !ghost) continue;
+        slots.setMatrix(slot, translation(ghost.x, gy, ghost.z));
+        slots.setParams(slot, 1, ghost.ok ? 0 : -1, 0, 0);
       }
     },
     ray(x, y) {

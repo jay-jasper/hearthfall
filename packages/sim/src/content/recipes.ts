@@ -41,9 +41,9 @@ export const RECIPES: readonly Recipe[] = [
   { id: 'scarf-silk', output: 'scarf', count: 1, inputs: [['silk', 3], ['grass', 2]], station: 'bench', alt: '用丝线织' },
   { id: 'spear-bristle', output: 'spear', count: 1, inputs: [['twig', 2], ['bristle', 2], ['flint', 1]], station: 'bench', alt: '用硬鬃缠矛头，不用绳子' },
   { id: 'armor-bristle', output: 'armor', count: 1, inputs: [['board', 3], ['bristle', 3]], station: 'bench', alt: '硬鬃扎板，少一块木板' },
-  { id: 'chest', output: 'chest', count: 1, inputs: [['board', 3]], station: 'bench', later: 'M5' },
-  { id: 'fence', output: 'fence', count: 2, inputs: [['twig', 3], ['rope', 1]], station: 'bench', later: 'M5' },
-  { id: 'hut', output: 'hut', count: 1, inputs: [['board', 8], ['stone', 6], ['rope', 4]], station: 'bench', later: 'M5' },
+  { id: 'chest', output: 'chest', count: 1, inputs: [['board', 3]], station: 'bench' },
+  { id: 'fence', output: 'fence', count: 2, inputs: [['twig', 3], ['rope', 1]], station: 'bench' },
+  { id: 'hut', output: 'hut', count: 1, inputs: [['board', 8], ['stone', 6], ['rope', 4]], station: 'bench' },
 ];
 
 export function recipeById(id: string): Recipe | undefined {

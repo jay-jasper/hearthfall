@@ -1079,6 +1079,8 @@ void main(){
     if (fres < vParams.z * 0.78) discard;
   }
 
+  // M6: a placement preview where it cannot go (slot param b = -1) is washed red.
+  if (vParams.y < -0.5) col = mix(col, vec3(0.72, 0.07, 0.04), 0.6);
   oColor = vec4(toSrgb(col), glow);
   oId = vec4(normalize(vVN).xy * 0.5 + 0.5, vId);
 #endif

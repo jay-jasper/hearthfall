@@ -53,7 +53,8 @@ export function standable(world: World, x: number, z: number): boolean {
  * already overlaps (a tree that grew up round 小灯) only blocks moves that go further into it.
  */
 export function hitsProp(world: World, x: number, z: number, ignore = -1, fromX = NaN, fromZ = NaN): boolean {
-  const reach = PLAYER_RADIUS + 0.7;
+  // The widest prop is a 小屋 (M6), radius 1.35.
+  const reach = PLAYER_RADIUS + 1.4;
   for (const prop of world.props) {
     if (prop.radius <= 0 || prop.id === ignore) continue;
     if (Math.abs(prop.x - x) > reach || Math.abs(prop.z - z) > reach) continue;

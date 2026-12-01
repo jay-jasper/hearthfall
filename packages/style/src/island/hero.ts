@@ -509,6 +509,8 @@ export interface HeroPose {
   ghost?: number;
   /** M6: asleep on which bedroll (default the mat). */
   bed?: HeroBed;
+  /** M6: indoors (asleep in the hut): not drawn at all. */
+  hidden?: boolean;
 }
 
 const ease = (t: number): number => t * t * (3 - 2 * t);

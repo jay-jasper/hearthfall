@@ -16,7 +16,6 @@ import {
   swingTime,
   addItem,
   bagSize,
-  canPlace,
   clockFace,
   columnAt,
   countOf,
@@ -34,6 +33,13 @@ import {
   stepGame,
   stickToWorld,
   verbFor,
+  DISMANTLE,
+  chestNear,
+  fenceLinks,
+  placeBlock,
+  refundOf,
+  snapSpot,
+  turnToward,
   type Command,
   type DayPart,
   type GameOptions,
@@ -84,12 +90,15 @@ declare global {
       openCraft(open: boolean): void;
       use(slot: number): void;
       aim(x: number, z: number): void;
+      /** Dev only (M6): would a structure fit here, and the ground height (screenshots). */
+      placeBlock(kind: string, x: number, z: number): string | null;
+      ground(x: number, z: number): number;
     };
   }
 }
 
 /** The pose each verb borrows: roasting holds food out like feeding a fire, cooking like placing. */
-const HERO_ACT: Record<Verb, HeroAct> = { chop: 'chop', mine: 'mine', pick: 'pick', gather: 'gather', fuel: 'fuel', place: 'place', roast: 'fuel', cook: 'place', collect: 'pick', attack: 'attack', wreck: 'chop' };
+const HERO_ACT: Record<Verb, HeroAct> = { chop: 'chop', mine: 'mine', pick: 'pick', gather: 'gather', fuel: 'fuel', place: 'place', roast: 'fuel', cook: 'place', collect: 'pick', attack: 'attack', wreck: 'chop', dismantle: 'chop', open: 'pick' };
 
 const PART: Record<DayPart, string> = { day: '白天', dusk: '黄昏', night: '夜晚', dawn: '黎明' };
 const ORDER: DayPart[] = ['day', 'dusk', 'night', 'dawn'];
@@ -117,6 +126,10 @@ const toIsland = (prop: Prop): IslandProp => ({
   ...(prop.kind === 'pot' ? { pot: prop.dish ? (prop.next !== undefined ? 'cooking' : 'ready') : 'idle' } as const : {}),
   ...(prop.kind === 'trap' && prop.loot?.length ? { sprung: true } : {}),
   ...((prop.kind === 'nest' || prop.kind === 'burrow') && prop.hits ? { damage: prop.hits / HITS[prop.kind] } : {}),
+  // M6: which way a chest or hut faces, which posts a fence joins, a lit window, a hut coming down.
+  ...(prop.turn !== undefined ? { turn: prop.turn } : {}),
+  ...(prop.kind === 'fence' ? { links: fenceLinks(world.props, prop).map((n) => [n.x - prop.x, n.z - prop.z] as const) } : {}),
+  ...(prop.kind === 'hut' ? { lit: game.sleep?.hut === prop.id, ...(prop.hits ? { damage: prop.hits / HITS.hut } : {}) } : {}),
 });
 
 const view = createIslandView(canvas, {
@@ -195,6 +208,7 @@ const adopt = (loaded: typeof game): void => {
     if (was !== JSON.stringify(now)) view.setProp(now);
   }
   for (const id of before.keys()) view.removeProp(id);
+  hud.openChest(null);
   pending = [];
   placing = null;
   aim = null;
@@ -323,6 +337,11 @@ if (import.meta.env.DEV) {
     aim: (x, z) => {
       aim = { x, z };
     },
+    ground: (x, z) => {
+      const col = columnAt(world, x, z);
+      return (col >= 0 ? world.height[col]! : 1) * CELL_H;
+    },
+    placeBlock: (kind, x, z) => placeBlock(game, kind as Parameters<typeof placeBlock>[1], x, z),
   };
 }
 
@@ -338,6 +357,28 @@ const nearestWork = (): Prop | null => {
     if (verb !== 'chop' && verb !== 'mine' && verb !== 'pick' && verb !== 'gather' && verb !== 'fuel' && verb !== 'collect') continue;
     d = dd;
     best = prop;
+  }
+  return best;
+};
+
+/** What the mouse is over (a prop), from the latest frame. */
+const hovered = (): Prop | null => {
+  if (!mouse) return null;
+  const ray = view.ray(mouse.x, mouse.y);
+  const hit = ray ? pickWorld(world, ray) : null;
+  return hit && hit.kind !== 'player' ? propById(game, hit.id) ?? null : null;
+};
+const nearestBuilt = (): Prop | null => {
+  const { x, z } = world.player;
+  let best: Prop | null = null;
+  let d = 3 * 3;
+  for (const prop of world.props) {
+    if (!DISMANTLE.has(prop.kind)) continue;
+    const dd = (prop.x - x) ** 2 + (prop.z - z) ** 2 - prop.radius * prop.radius;
+    if (dd < d) {
+      d = dd;
+      best = prop;
+    }
   }
   return best;
 };
@@ -404,11 +445,17 @@ window.addEventListener('keydown', (event) => {
     save('key');
   } else if (event.code === 'KeyL') {
     if (started) void saving.then(resume);
+  } else if (event.code === 'KeyX') {
+    // M6: take down what is under the mouse, else the nearest thing she built.
+    const prop = hovered() ?? nearestBuilt();
+    if (prop) send({ type: 'dismantle', id: prop.id });
+    else hud.toast('附近没有能拆的东西');
   } else if (event.code === 'KeyZ') {
     // M5: lie down on the bedroll (or get up).
     send({ type: 'sleep' });
   } else if (event.code === 'Escape') {
     if (placing !== null) placing = null;
+    else if (hud.chestOpen !== null) hud.openChest(null);
     else if (hud.cookOpen !== null) hud.openCook(null);
     else if (hud.craftOpen) hud.toggleCraft(false);
     else send({ type: 'cancel' });
@@ -469,7 +516,9 @@ canvas.addEventListener('pointerleave', () => {
 const endPointer = (event: PointerEvent): void => {
   if (!pointer || event.pointerId !== pointer.id) return;
   if (pointer.moved < DRAG_THRESHOLD_PX) {
-    // A right click is reserved.
+    // M6: a right click (no drag) on something she built takes it down.
+    const prop = hovered();
+    if (prop && DISMANTLE.has(prop.kind)) send({ type: 'dismantle', id: prop.id });
   }
   pointer = null;
 };
@@ -566,7 +615,14 @@ const handle = (events: GameEvent[]): void => {
         hud.toast(e.kind === 'nest' ? '丝团巢被拆掉了，夜爬虫没了家' : '兔子洞填平了，兔子们要搬走了', 'gain');
         break;
       case 'sleep':
-        if (e.asleep) hud.toast(`小灯铺开${ITEMS[game.sleep?.bed ?? 'mat'].name}，在火边睡着了……（按 Z 或走动醒来）`);
+        if (e.asleep) hud.toast(game.sleep?.hut !== undefined ? '小灯进了小屋，钻进被窝睡着了……（按 Z 或走动醒来）' : `小灯铺开${ITEMS[game.sleep?.bed ?? 'mat'].name}，在火边睡着了……（按 Z 或走动醒来）`);
+        break;
+      case 'opened':
+        hud.openChest(e.id);
+        break;
+      case 'dismantled':
+        hud.toast(`拆掉了${NAME[e.kind]}`, 'gain');
+        if (hud.chestOpen === e.id) hud.openChest(null);
         break;
       default:
         break;
@@ -681,7 +737,9 @@ const frame = (now: number): void => {
       const side = tz * fx - tx * fz >= 0 ? 1 : -1; //  the perpendicular nearer the current view
       swingTo = (Math.atan2(-tz * side, tx * side) * 180) / Math.PI;
     }
-    view.setOccluders(blocking.filter((prop) => prop !== target).map((prop) => prop.id));
+    // Asleep in the hut she is inside it: the hut stays solid, window lit, rather than hollowing.
+    const inside = game.sleep?.hut;
+    view.setOccluders(blocking.filter((prop) => prop !== target && prop.id !== inside).map((prop) => prop.id));
   }
   if (swingTo !== null) {
     const diff = ((((swingTo - view.yaw()) % 360) + 540) % 360) - 180;
@@ -700,6 +758,7 @@ const frame = (now: number): void => {
     moving,
     act: game.sleep ? 'sleep' : working ? HERO_ACT[working.verb] : null,
     bed: game.sleep?.bed === 'quilt' ? 'quilt' : 'mat',
+    hidden: game.sleep?.hut !== undefined,
     actT: working ? working.t / swingTime(game, working.verb) : 0,
     time: now / 1000,
   });
@@ -719,6 +778,7 @@ const frame = (now: number): void => {
       if (!fire) fire = { x: light.x + Math.sin(world.player.yaw) * 0.25, z: light.z + Math.cos(world.player.yaw) * 0.25, y: ground + 0.95, strength: 1, flame: false };
       continue;
     }
+    if (propById(game, light.id)?.kind === 'hut') continue; // a lantern, not a fire
     if (d < best && d < light.radius + 6) {
       best = d;
       const prop = propById(game, light.id);
@@ -757,11 +817,15 @@ const frame = (now: number): void => {
   const placeItem = placing !== null ? game.inv.slots[placing] : null;
   const placeKind = placeItem ? ITEMS[placeItem.item].place : undefined;
   if (placing !== null && !placeKind) placing = null;
-  const spot = placeKind && mouse ? view.groundPoint(mouse.x, mouse.y) : placeKind && aim ? aim : null;
-  if (placeKind && spot) {
-    const ok = canPlace(game, placeKind, spot.x, spot.z);
-    view.setGhost({ kind: placeKind, x: spot.x, z: spot.z, ok });
-    if (mouse) hud.hint(ok ? `左键放下${ITEMS[placeItem!.item].name}` : NOTE.cantPlace, mouse.x, mouse.y);
+  const raw = placeKind && mouse ? view.groundPoint(mouse.x, mouse.y) : placeKind && aim ? aim : null;
+  if (placeKind && raw) {
+    // M6: structures snap to the half-column grid, shown under the preview; doors face her.
+    const spot = snapSpot(placeKind, raw.x, raw.z);
+    const block = placeBlock(game, placeKind, spot.x, spot.z);
+    const ok = block === null;
+    const grid = placeKind !== 'sapling' && placeKind !== 'trap';
+    view.setGhost({ kind: placeKind, x: spot.x, z: spot.z, ok, grid, turn: turnToward(spot.x, spot.z, world.player.x, world.player.z) });
+    if (mouse) hud.hint(ok ? `左键放下${ITEMS[placeItem!.item].name}${placeKind === 'fence' ? '（挨着放会连起来）' : ''}` : NOTE[block], mouse.x, mouse.y);
   } else {
     view.setGhost(null);
     if (mouse && !pointer) {
@@ -775,11 +839,17 @@ const frame = (now: number): void => {
         hud.hint(`${MOB_NAME[mob.kind]}${mood} · ${Math.max(0, Math.ceil(mob.hp))}/${MOBS[mob.kind].hp} — 左键：攻击`, mouse.x, mouse.y);
       } else if (prop) {
         const verb = verbFor(game, prop);
-        const what = verb === 'chop' || verb === 'mine' || verb === 'pick' || verb === 'gather' || verb === 'fuel' || verb === 'collect' || verb === 'wreck' ? `左键：${actionHint(prop.kind, verb, prop.stage)}` : NOTE[verb as Note];
+        const what = verb === 'chop' || verb === 'mine' || verb === 'pick' || verb === 'gather' || verb === 'fuel' || verb === 'collect' || verb === 'wreck' || verb === 'open' ? `左键：${actionHint(prop.kind, verb, prop.stage)}` : NOTE[verb as Note];
         const fuel = prop.kind === 'campfire' || prop.kind === 'firepit' ? ` · 还能烧 ${Math.ceil(prop.fuel ?? 0)} 秒` : '';
-        hud.hint(`${NAME[prop.kind]}${prop.stage === 'sapling' ? '苗' : prop.stage === 'small' ? '（小）' : ''}${fuel} — ${what}`, mouse.x, mouse.y);
+        const back = DISMANTLE.has(prop.kind) ? ` · 右键拆掉（返还 ${refundOf(prop.kind as ItemId).map(([i, n]) => `${ITEMS[i].name}${n}`).join('、')}）` : '';
+        const what2 = prop.kind === 'fence' || prop.kind === 'hut' ? (prop.kind === 'hut' ? '黄昏后在门口按 Z 进屋睡觉' : '挨着放会连成墙') : what;
+        hud.hint(`${NAME[prop.kind]}${prop.stage === 'sapling' ? '苗' : prop.stage === 'small' ? '（小）' : ''}${fuel} — ${what2}${back}`, mouse.x, mouse.y);
       } else hud.hint(null);
     }
+  }
+  if (hud.chestOpen !== null) {
+    const chest = propById(game, hud.chestOpen);
+    if (!chest || !chestNear(game, chest)) hud.openChest(null);
   }
   hud.update(game, placing);
 

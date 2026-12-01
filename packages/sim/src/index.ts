@@ -33,6 +33,10 @@ export {
   bedIn,
   benchNear,
   canPlace,
+  chestNear,
+  dismantleBlock,
+  hutNear,
+  placeBlock,
   cookBlock,
   craftBlock,
   homeSpot,
@@ -54,3 +58,4 @@ export { FROST_DAY, TEMP, WEATHER, falling, seasonOf, skyAt, spellOf, targetTemp
 export type { Season, Weather, WeatherKind } from './game/climate';
 export { MIGRATIONS, SAVE_KIND, SAVE_VERSION, fnv1a, loadGame, peekSave, saveGame, verifySave } from './save/save';
 export type { LoadFailure, LoadResult, Migration, SaveBody, SaveEnvelope } from './save/save';
+export { BUILD, DISMANTLE, GRID, fenceLinks, frontOf, refundOf, snapSpot, turnToward } from './game/build';

@@ -16,7 +16,9 @@ export type PropKind = 'tree' | 'rock' | 'grass' | 'berry' | 'stump' | 'campfire
   // M4: a 跳跳兔 burrow and a 丝团巢 (夜爬虫 nest), laid out at play time, not by generation.
   | 'burrow' | 'nest'
   // M5: a 草绳套 set on the ground (`loot` holds what it caught; `hits` counts catches collected).
-  | 'trap';
+  | 'trap'
+  // M6: what she builds: a 储物箱, a post of 木栅栏, and the 小屋.
+  | 'chest' | 'fence' | 'hut';
 
 /** A stack lying on the ground (same shape as a bag stack). */
 export interface LootStack {
@@ -56,6 +58,11 @@ export interface Prop {
   dish?: ItemId;
   /** Dropped bundles: what is in them. */
   loot?: LootStack[];
+  // ---- M6 ----
+  /** 储物箱: its nine slots (null is empty). */
+  store?: (LootStack | null)[];
+  /** 储物箱 and 小屋: which way the front faces, in quarter turns (0 faces +z). */
+  turn?: number;
 }
 
 export interface PlayerState {

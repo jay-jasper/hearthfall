@@ -11,6 +11,7 @@ import {
   bagSize,
   countOf,
   craftBlock,
+  propById,
   type Command,
   type Game,
   type ItemId,
@@ -29,6 +30,9 @@ export interface Hud {
   /** The 咕嘟锅 panel for one pot, or closed (null). */
   openCook(potId: number | null): void;
   readonly cookOpen: number | null;
+  /** M6: the 储物箱 panel for one chest (bag clicks then store), or closed. */
+  openChest(chestId: number | null): void;
+  readonly chestOpen: number | null;
 }
 
 const pct = (s: Stack): number | null => {
@@ -75,7 +79,19 @@ export function createHud(root: HTMLElement, send: (c: Command) => void, onUse: 
   const cookBox = document.createElement('div');
   cookBox.id = 'cook';
   cookBox.hidden = true;
-  root.append(bar, craft, cookBox, toasts, hintBox, craftButton);
+  const chestBox = document.createElement('div');
+  chestBox.id = 'chest';
+  chestBox.className = 'panel';
+  chestBox.hidden = true;
+  root.append(bar, craft, cookBox, chestBox, toasts, hintBox, craftButton);
+  let chestId: number | null = null;
+  let chestSig = '';
+  chestBox.addEventListener('click', (event) => {
+    const t = event.target as HTMLElement;
+    if (t.closest('.close')) return hud.openChest(null);
+    const el = t.closest<HTMLElement>('[data-take]');
+    if (el && chestId !== null) send({ type: 'take', id: chestId, index: Number(el.dataset.take) });
+  });
   let cookPot: number | null = null;
   let chosen: ItemId[] = [];
   let cookSig = '';
@@ -106,6 +122,7 @@ export function createHud(root: HTMLElement, send: (c: Command) => void, onUse: 
     if (!el) return;
     const where = el.dataset.equip;
     if (where === 'hand' || where === 'body') send({ type: 'unequip', where });
+    else if (el.dataset.slot && chestId !== null) send({ type: 'store', id: chestId, slot: Number(el.dataset.slot) });
     else if (el.dataset.slot) onUse(Number(el.dataset.slot));
   });
   bar.addEventListener('dragstart', (event) => {
@@ -188,7 +205,27 @@ export function createHud(root: HTMLElement, send: (c: Command) => void, onUse: 
       <button type="button" class="go" ${chosen.length === POT_SLOTS ? '' : 'disabled'}>下锅</button>`;
   };
 
+  const renderChest = (game: Game): void => {
+    const chest = chestId !== null ? propById(game, chestId) : undefined;
+    const cells = (chest?.store ?? []).map((st, i) => slotHtml(st ?? null, '').replace('<div class="slot', `<div data-take="${i}" class="slot`)).join('');
+    chestBox.innerHTML = `<header><b>储物箱</b><button type="button" class="close" aria-label="关闭">×</button></header>
+      <div class="store">${cells}</div>
+      <p class="tip">点箱子里的格子拿回背包；点下面背包的格子放进箱子。吃的放在箱子里坏得慢一半。</p>`;
+  };
+
   const hud: Hud = {
+    get chestOpen() {
+      return chestId;
+    },
+    openChest(id) {
+      chestId = id;
+      chestSig = '';
+      chestBox.hidden = id === null;
+      if (id !== null) {
+        if (open) hud.toggleCraft(false);
+        if (cookPot !== null) hud.openCook(null);
+      }
+    },
     get craftOpen() {
       return open;
     },
@@ -210,6 +247,14 @@ export function createHud(root: HTMLElement, send: (c: Command) => void, onUse: 
       if (sig !== barSig) {
         barSig = sig;
         renderBar(game, placing);
+      }
+      if (chestId !== null) {
+        const chest = propById(game, chestId);
+        const csig = `${sig}|${JSON.stringify(chest?.store ?? null)}`;
+        if (csig !== chestSig) {
+          chestSig = csig;
+          renderChest(game);
+        }
       }
       if (cookPot !== null) {
         const csig = `${sig}|${chosen.join(',')}`;

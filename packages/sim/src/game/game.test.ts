@@ -190,14 +190,14 @@ describe('gathering and regrowth', () => {
 });
 
 describe('crafting and fire', () => {
-  test('bench recipes need a 手作台 near, later ones wait, a full bag rolls back', () => {
+  test('bench recipes need a 手作台 near (M6: the hut too), a full bag rolls back', () => {
     const game = createGame(SEED);
     addItem(game.inv, 'log', 20);
     expect(stepGame(game, { dir: null, commands: [{ type: 'craft', recipe: 'board' }] }, 0)).toEqual([{ type: 'note', note: 'needBench' }]);
     addItem(game.inv, 'board', 20);
     addItem(game.inv, 'stone', 20);
     addItem(game.inv, 'rope', 20);
-    expect(stepGame(game, { dir: null, commands: [{ type: 'craft', recipe: 'hut' }] }, 0)).toEqual([{ type: 'note', note: 'later' }]);
+    expect(stepGame(game, { dir: null, commands: [{ type: 'craft', recipe: 'hut' }] }, 0)).toEqual([{ type: 'note', note: 'needBench' }]);
     // Fill every slot with something else, keeping exactly the twigs and flint for an axe.
     const full = createGame(SEED);
     full.inv = createInventory();
