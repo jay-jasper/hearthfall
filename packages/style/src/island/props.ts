@@ -158,11 +158,13 @@ export function pineMesh(x: number, z: number, groundY: number, scale = 1): Mesh
       b.lathe([[0.055, 0], [0.042, length * 0.48], [0.023, length * 0.82], [0, length]], { segments: 8, smooth: true });
     });
   }
+  // Scene pass: a fresher, warmer green than the old blue-teal (#537e68 up to #7fa883), so the pines
+  // sit in one family with the meadow, the leafy trees and 小灯's warm orange instead of going cold.
   const tiers = [
-    { y: 0.72, r: 0.78, h: 0.46, c: '#537e68' },
-    { y: 1.31, r: 0.64, h: 0.43, c: '#608b72' },
-    { y: 1.88, r: 0.49, h: 0.4, c: '#6b9879' },
-    { y: 2.4, r: 0.34, h: 0.52, c: '#7fa883' },
+    { y: 0.72, r: 0.78, h: 0.46, c: '#5b8a63' },
+    { y: 1.31, r: 0.64, h: 0.43, c: '#68976c' },
+    { y: 1.88, r: 0.49, h: 0.4, c: '#76a476' },
+    { y: 2.4, r: 0.34, h: 0.52, c: '#8bb487' },
   ];
   tiers.forEach((tier, index) => {
     b.setColor(tier.c).setPattern(PATTERN.leaves).setInk(`pine-tier-${index}`).setSway(0.62);
