@@ -106,6 +106,32 @@ describe('M5 save and load', () => {
     expect(saveGame(b)).toBe(saveGame(a));
   });
 
+  test('snares, caught rabbits and torn-down homes carry through a save', () => {
+    const a = createGame(SEED);
+    stepGame(a, { dir: null }, 1);
+    a.world.time = partMiddle(0, 'day');
+    const burrow = a.world.props.find((p) => p.kind === 'burrow')!;
+    const rabbit = a.mobs.find((m) => m.home === burrow.id)!;
+    addItem(a.inv, 'trap', 1);
+    a.world.player.x = rabbit.hx + 1.2;
+    a.world.player.z = rabbit.hz;
+    stepGame(a, { dir: null, commands: [{ type: 'place', slot: 0, x: rabbit.hx, z: rabbit.hz }] }, 20 * 3);
+    expect(a.world.props.some((p) => p.kind === 'trap')).toBe(true);
+    // Tear down another burrow, then walk off home and let the day run.
+    const other = a.world.props.find((p) => p.kind === 'burrow' && p.id !== burrow.id)!;
+    a.world.player.x = other.x + 0.9;
+    a.world.player.z = other.z;
+    stepGame(a, { dir: null, commands: [{ type: 'interact', id: other.id }] }, 20 * 4);
+    expect(a.world.props.some((p) => p.id === other.id)).toBe(false);
+    a.world.player.x = a.spawn.x;
+    a.world.player.z = a.spawn.z;
+    play(a, 20 * 60);
+    const b = reload(a);
+    play(a, 20 * 300);
+    play(b, 20 * 300);
+    expect(saveGame(b)).toBe(saveGame(a));
+  });
+
   test('a damaged save is refused with a reason, never thrown', () => {
     const text = saveGame(fresh());
     expect(loadGame(text.slice(0, text.length / 2))).toMatchObject({ ok: false, reason: 'parse' });
