@@ -18,6 +18,7 @@ const VEST = '#d77b42';
 const VEST_LIGHT = '#e69652';
 const HAIR = '#674630';
 const HAIR_LIGHT = '#80583c';
+const HAIR_SHEEN = '#a27855';
 const EYE = '#241c18';
 const CHEEK = '#e89988';
 const SHORTS = '#66765e';
@@ -57,7 +58,7 @@ function ellipsoid(
 }
 
 function stitch(b: MeshBuilder, x0: number, y0: number, x1: number, y1: number, z: number, color = '#be6f3d'): void {
-  const w = 0.004;
+  const w = 0.0055;
   const dx = x1 - x0;
   const dy = y1 - y0;
   const len = Math.hypot(dx, dy) || 1;
@@ -65,6 +66,23 @@ function stitch(b: MeshBuilder, x0: number, y0: number, x1: number, y1: number, 
   const oy = (dx / len) * w;
   b.setColor(color).setPattern(PATTERN.cloth).setInk('vest').setSway(0);
   b.quad([x0 - ox, y0 - oy, z], [x0 + ox, y0 + oy, z], [x1 + ox, y1 + oy, z], [x1 - ox, y1 - oy, z]);
+}
+
+/** A stitched channel across one ellipsoidal vest panel at height y, riding just above its surface. */
+function quiltLine(b: MeshBuilder, cx: number, cy: number, cz: number, rx: number, ry: number, rz: number, y: number, side: 1 | -1, color = '#b25f2e'): void {
+  const w = 0.0045;
+  const v = (y - cy) / ry;
+  const span = Math.sqrt(Math.max(0, 1 - v * v)) * rx * 0.86;
+  const zAt = (x: number): number => {
+    const u = (x - cx) / rx;
+    return cz + side * (rz * Math.sqrt(Math.max(0, 1 - u * u - v * v)) + 0.003);
+  };
+  b.setColor(color).setPattern(PATTERN.cloth).setInk('vest').setSway(0);
+  const steps = 6;
+  for (let k = 0; k < steps; k++) {
+    const x0 = cx - span + (2 * span * k) / steps, x1 = cx - span + (2 * span * (k + 1)) / steps;
+    b.quad([x0, y - w, zAt(x0)], [x1, y - w, zAt(x1)], [x1, y + w, zAt(x1)], [x0, y + w, zAt(x0)]);
+  }
 }
 
 export function heroParts(): HeroPart[] {
@@ -75,9 +93,8 @@ export function heroParts(): HeroPart[] {
   ellipsoid(body, 0, 0.286, 0.006, 0.16, 0.125, 0.122, SHORTS, PATTERN.cloth, 'shorts');
   ellipsoid(body, -0.072, 0.545, 0.047, 0.087, 0.185, 0.108, VEST, PATTERN.cloth, 'vest');
   ellipsoid(body, 0.072, 0.545, 0.047, 0.087, 0.185, 0.108, VEST_LIGHT, PATTERN.cloth, 'vest');
-  // Quilted channels and a stitched hem are fine warm lines, not hard panel seams.
-  for (const x of [-0.13, -0.065, 0.065, 0.13]) stitch(body, x, 0.42, x * 0.92, 0.67, 0.148);
-  for (const y of [0.43, 0.52, 0.61, 0.68]) stitch(body, -0.14, y, 0.14, y, 0.15, y === 0.52 ? '#c87540' : '#e6a365');
+  // Quilting: soft channels that follow each puffy panel's curve (flat strips sank inside it).
+  for (const cx of [-0.072, 0.072]) for (const y of [0.44, 0.5, 0.56, 0.62, 0.68]) quiltLine(body, cx, 0.545, 0.047, 0.087, 0.185, 0.108, y, 1);
   ellipsoid(body, 0.008, 0.463, 0.154, 0.014, 0.018, 0.009, '#f2cb77', PATTERN.glow, 'buttons', 9);
   ellipsoid(body, 0.008, 0.558, 0.151, 0.014, 0.018, 0.009, '#f2cb77', PATTERN.glow, 'buttons', 9);
 
@@ -126,6 +143,42 @@ export function heroParts(): HeroPart[] {
     [0.17, 0.21, -0.08, 0.073, 0.08, 0.068], [0.0, 0.405, -0.115, 0.08, 0.061, 0.065],
   ] as const;
   backLocks.forEach((t, i) => ellipsoid(head, t[0], t[1], t[2], t[3], t[4], t[5], i % 3 === 0 ? HAIR_LIGHT : HAIR, PATTERN.none, SOFT_HERO_INNER_INK, 15));
+  // Fluff: small curls of uneven size scattered over the cap (golden-angle spiral, fixed jitter), pushed
+  // half out of it so the outline is a soft irregular scallop, never a clean dome. The face stays bare:
+  // nothing grows below the fringe line in front.
+  const cap = { x: 0, y: 0.285, z: -0.047, rx: 0.218, ry: 0.194, rz: 0.18 };
+  const jitter = (i: number, k: number): number => {
+    const v = Math.sin(i * 12.9898 + k * 78.233) * 43758.5453;
+    return v - Math.floor(v);
+  };
+  for (let i = 0; i < 34; i++) {
+    const t = (i + 0.5) / 34;
+    const ny = 1 - 1.55 * t; //            top of the cap down to just below its equator
+    const ring = Math.sqrt(Math.max(0, 1 - ny * ny));
+    const a = i * 2.39996 + jitter(i, 1) * 0.5;
+    const nx = Math.cos(a) * ring, nz = Math.sin(a) * ring;
+    const y = cap.y + ny * cap.ry;
+    if (nz > 0.25 && y < 0.3) continue; //   the face and fringe
+    if (Math.abs(nx) > 0.75 && y < 0.2) continue; // the ears
+    const r = 0.042 + jitter(i, 2) * 0.02;
+    const out = 0.9 + jitter(i, 3) * 0.08;
+    const lit = ny > 0.35 && jitter(i, 4) > 0.45;
+    const ry = r * (0.8 + jitter(i, 5) * 0.3);
+    // Curls on the crown sit down into the cap so 小灯 keeps their height (the hair top stays at the cap, ≤ 0.478).
+    const cy = Math.min(y + (out - 1) * ny * cap.ry, 0.478 - ry);
+    ellipsoid(head, cap.x + nx * cap.rx * out, cy, cap.z + nz * cap.rz * out,
+      r, ry, r * 0.92, lit ? HAIR_LIGHT : HAIR, PATTERN.none, SOFT_HERO_INNER_INK, 12);
+  }
+  // Soft sheen: a few flattened light dabs on the crown and front curls, where the sky catches them.
+  const sheen = [
+    [-0.06, 0.462, 0.0, 0.05, 0.016, 0.034], [0.05, 0.455, 0.035, 0.042, 0.014, 0.03],
+    [-0.13, 0.345, 0.115, 0.03, 0.02, 0.012], [0.02, 0.37, 0.15, 0.034, 0.02, 0.012],
+    [0.12, 0.36, 0.13, 0.026, 0.018, 0.011],
+  ] as const;
+  sheen.forEach((t) => ellipsoid(head, t[0], t[1], t[2], t[3], t[4], t[5], HAIR_SHEEN, PATTERN.none, SOFT_HERO_INNER_INK, 10));
+  // Two stray wisps at the back of the crown break the silhouette against the sky.
+  ellipsoid(head, -0.02, 0.448, -0.13, 0.022, 0.03, 0.02, HAIR, PATTERN.none, SOFT_HERO_INNER_INK, 9);
+  ellipsoid(head, 0.035, 0.452, -0.1, 0.018, 0.026, 0.017, HAIR_LIGHT, PATTERN.none, SOFT_HERO_INNER_INK, 9);
 
   // Simple, gentle face: round dot eyes, soft blush, no brow or nose strokes.
   ellipsoid(head, -0.077, 0.15, 0.151, 0.018, 0.02, 0.016, EYE, PATTERN.none, SOFT_HERO_INNER_INK, 10);
