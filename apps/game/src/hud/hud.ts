@@ -4,6 +4,9 @@
 import {
   BAG_SLOTS,
   ITEMS,
+  POT_SLOTS,
+  cook,
+  isIngredient,
   RECIPES,
   bagSize,
   countOf,
@@ -23,6 +26,9 @@ export interface Hud {
   hint(text: string | null, x?: number, y?: number): void;
   toggleCraft(open?: boolean): boolean;
   readonly craftOpen: boolean;
+  /** The 咕嘟锅 panel for one pot, or closed (null). */
+  openCook(potId: number | null): void;
+  readonly cookOpen: number | null;
 }
 
 const pct = (s: Stack): number | null => {
@@ -31,9 +37,19 @@ const pct = (s: Stack): number | null => {
   return Math.max(0, Math.min(1, s.durability / max));
 };
 
+/** Fresh green, through straw, to brown as food goes off. */
+const freshColor = (f: number): string => (f >= 0.5 ? '#7fa266' : f >= 0.2 ? '#c9a646' : '#9a6a44');
+
 function slotHtml(s: Stack | null, label: string, extra = ''): string {
   if (!s) return `<div class="slot empty ${extra}"><span class="key">${label}</span></div>`;
   const def = ITEMS[s.item];
+  if (s.fresh !== undefined) {
+    const f = Math.max(0, Math.min(1, s.fresh));
+    const word = f >= 0.5 ? '新鲜' : f >= 0.2 ? '不太新鲜' : '快坏了';
+    return `<div class="slot ${extra}" title="${def.name}（${word}）：${def.blurb}"><span class="key">${label}</span>${iconSvg(s.item)}${
+      s.count > 1 ? `<span class="count">${s.count}</span>` : ''
+    }<span class="wear fresh" style="--fresh:${freshColor(f)}"><i style="width:${Math.round(f * 100)}%"></i></span></div>`;
+  }
   const wear = pct(s);
   return `<div class="slot ${extra}" title="${def.name}：${def.blurb}"><span class="key">${label}</span>${iconSvg(s.item)}${
     s.count > 1 ? `<span class="count">${s.count}</span>` : ''
@@ -56,7 +72,27 @@ export function createHud(root: HTMLElement, send: (c: Command) => void, onUse: 
   craftButton.id = 'craft-open';
   craftButton.type = 'button';
   craftButton.textContent = '合成（C）';
-  root.append(bar, craft, toasts, hintBox, craftButton);
+  const cookBox = document.createElement('div');
+  cookBox.id = 'cook';
+  cookBox.hidden = true;
+  root.append(bar, craft, cookBox, toasts, hintBox, craftButton);
+  let cookPot: number | null = null;
+  let chosen: ItemId[] = [];
+  let cookSig = '';
+  cookBox.addEventListener('click', (event) => {
+    const t = event.target as HTMLElement;
+    if (t.closest('.close')) return hud.openCook(null);
+    const add = t.closest<HTMLElement>('[data-add]');
+    if (add && chosen.length < POT_SLOTS) chosen.push(add.dataset.add as ItemId);
+    const del = t.closest<HTMLElement>('[data-del]');
+    if (del) chosen.splice(Number(del.dataset.del), 1);
+    if (t.closest('.go') && cookPot !== null && chosen.length === POT_SLOTS) {
+      send({ type: 'cook', id: cookPot, items: [...chosen] });
+      hud.openCook(null);
+      return;
+    }
+    cookSig = '';
+  });
 
   let barSig = '';
   let craftSig = '';
@@ -128,16 +164,59 @@ export function createHud(root: HTMLElement, send: (c: Command) => void, onUse: 
       <h3>手作台${craftBlock(game, 'board') === 'needBench' ? '<small>（站到手作台旁边才能做）</small>' : ''}</h3><ul>${rows('bench')}</ul>`;
   };
 
+  const renderCook = (game: Game): void => {
+    // What is left in the bag after the chosen ones, as one button per ingredient.
+    const have = new Map<ItemId, number>();
+    for (let i = 0; i < bagSize(game.inv); i++) {
+      const st = game.inv.slots[i];
+      if (st && isIngredient(st.item)) have.set(st.item, (have.get(st.item) ?? 0) + st.count);
+    }
+    chosen = chosen.filter((item) => {
+      const n = have.get(item) ?? 0;
+      if (n <= 0) return false;
+      have.set(item, n - 1);
+      return true;
+    });
+    const ins = Array.from({ length: POT_SLOTS }, (_, i) =>
+      chosen[i] ? slotHtml({ item: chosen[i]!, count: 1 }, '').replace('<div class="slot', `<div data-del="${i}" class="slot`) : slotHtml(null, ''),
+    ).join('');
+    const pantry = [...have].filter(([, n]) => n > 0).map(([item, n]) => slotHtml({ item, count: n }, '').replace('<div class="slot', `<div data-add="${item}" class="slot`)).join('');
+    const guess = chosen.length === POT_SLOTS ? `咕嘟一会儿，会做出：<b>${ITEMS[cook(chosen)].name}</b>` : `再放 ${POT_SLOTS - chosen.length} 样`;
+    cookBox.innerHTML = `<header><b>咕嘟锅</b><button type="button" class="close" aria-label="关闭">×</button></header>
+      <div class="in">${ins}</div><p class="guess">${guess}</p>
+      <h3>背包里能下锅的</h3><div class="pantry">${pantry || '<span class="empty-note">没有能下锅的食材（浆果、野菜、鸟蛋、蛤蜊、松果……）</span>'}</div>
+      <button type="button" class="go" ${chosen.length === POT_SLOTS ? '' : 'disabled'}>下锅</button>`;
+  };
+
   const hud: Hud = {
     get craftOpen() {
       return open;
     },
+    get cookOpen() {
+      return cookPot;
+    },
+    openCook(id) {
+      cookPot = id;
+      chosen = [];
+      cookSig = '';
+      cookBox.hidden = id === null;
+      if (id !== null && open) hud.toggleCraft(false);
+    },
     update(game, placing) {
       const inv = game.inv;
-      const sig = JSON.stringify([inv.slots.slice(0, bagSize(inv)), inv.hand, inv.body, placing]);
+      // Freshness changes every tick; the bar only needs redrawing when its bar moves a step.
+      const slim = (st: Stack | null): unknown => (st ? [st.item, st.count, st.durability ?? -1, st.fresh === undefined ? -1 : Math.round(st.fresh * 40)] : 0);
+      const sig = JSON.stringify([inv.slots.slice(0, bagSize(inv)).map(slim), slim(inv.hand), slim(inv.body), placing]);
       if (sig !== barSig) {
         barSig = sig;
         renderBar(game, placing);
+      }
+      if (cookPot !== null) {
+        const csig = `${sig}|${chosen.join(',')}`;
+        if (csig !== cookSig) {
+          cookSig = csig;
+          renderCook(game);
+        }
       }
       if (open) {
         const near = craftBlock(game, 'board') !== 'needBench';
@@ -168,6 +247,7 @@ export function createHud(root: HTMLElement, send: (c: Command) => void, onUse: 
     },
     toggleCraft(next) {
       open = next ?? !open;
+      if (open && cookPot !== null) hud.openCook(null);
       craft.hidden = !open;
       craftSig = '';
       return open;

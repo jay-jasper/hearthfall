@@ -1,11 +1,14 @@
 import {
   DAY_SECONDS,
   ITEMS,
+  MIST,
   swingTime,
   addItem,
+  bagSize,
   canPlace,
   clockFace,
   columnAt,
+  countOf,
   createGame,
   keysToStick,
   lights,
@@ -20,6 +23,7 @@ import {
   verbFor,
   type Command,
   type DayPart,
+  type GameOptions,
   type GameEvent,
   type ItemId,
   type Note,
@@ -29,6 +33,8 @@ import {
 } from '@hearthfall/sim';
 import { CELL_H, DRAG_THRESHOLD_PX, createIslandView, type HeldTool, type HeroAct, type IslandCameraSettings, type IslandProp } from '@hearthfall/style';
 import { createHud } from './hud/hud';
+import { showOver, showStart } from './hud/screens';
+import { createVitals } from './hud/vitals';
 import { HELP, NAME, NOTE, actionHint } from './hud/text';
 
 declare global {
@@ -43,7 +49,13 @@ declare global {
       /** Dev only: what the game would do, for scripted walk-throughs. */
       send(command: Command): void;
       give(item: ItemId, count: number): void;
-      state(): { x: number; z: number; time: number; busy: boolean; bag: { item: string; count: number }[]; hand: string | null };
+      state(): {
+        x: number; z: number; time: number; busy: boolean; bag: { item: string; count: number; fresh?: number }[]; hand: string | null;
+        vitals: { hunger: number; health: number; mood: number }; mist: number; ghost: boolean; over: boolean; started: boolean;
+      };
+      /** Dev only: set the dials (screenshots of low mood, hunger). */
+      setVitals(v: Partial<{ hunger: number; health: number; mood: number }>): void;
+      start(options?: Partial<GameOptions>): void;
       openCraft(open: boolean): void;
       use(slot: number): void;
       aim(x: number, z: number): void;
@@ -90,8 +102,18 @@ const view = createIslandView(canvas, {
 });
 
 let pending: Command[] = [];
+/** The prop last clicked, so a 咕嘟锅 note can open the panel for that pot. */
+let lastInteract = -1;
 const send = (command: Command): void => {
+  if (command.type === 'interact') lastInteract = command.id;
   pending.push(command);
+};
+/** Nothing moves until the start card is answered (?play skips it, for quick testing). */
+let started = false;
+const start = (options: Partial<GameOptions> = {}): void => {
+  game.options = { hardcore: options.hardcore ?? false, permadeath: options.permadeath ?? false };
+  started = true;
+  if (game.options.hardcore || game.options.permadeath) hud.toast(`${game.options.hardcore ? '困难模式' : ''}${game.options.hardcore && game.options.permadeath ? ' · ' : ''}${game.options.permadeath ? '永久死亡' : ''}`);
 };
 /** The bag slot being placed, while the ghost follows the mouse. */
 let placing: number | null = null;
@@ -106,12 +128,17 @@ const use = (slot: number): void => {
     if (placing !== null) hud.toast(`点地面放下${def.name}，Esc 取消`);
   } else if (def.equip) {
     send({ type: 'equip', slot });
+  } else if (def.food) {
+    send({ type: 'eat', slot });
   } else {
     hud.toast(`${def.name}：${def.blurb}`);
   }
 };
 
 const hud = createHud(overlay, send, use);
+const vitalsHud = createVitals(overlay);
+if (new URLSearchParams(location.search).has('play')) start();
+else showStart(overlay, start);
 
 if (import.meta.env.DEV) {
   window.__hf = {
@@ -135,9 +162,21 @@ if (import.meta.env.DEV) {
       z: world.player.z,
       time: world.time,
       busy: game.action !== null,
-      bag: game.inv.slots.filter((s) => s !== null).map((s) => ({ item: s!.item, count: s!.count })),
+      bag: game.inv.slots.filter((s) => s !== null).map((s) => ({ item: s!.item, count: s!.count, ...(s!.fresh !== undefined ? { fresh: s!.fresh } : {}) })),
       hand: game.inv.hand?.item ?? null,
+      vitals: { ...game.vitals },
+      mist: game.mist,
+      ghost: game.ghost !== null,
+      over: game.over,
+      started,
     }),
+    setVitals: (v) => {
+      Object.assign(game.vitals, v);
+    },
+    start: (options) => {
+      document.getElementById('start')?.remove();
+      start(options);
+    },
     openCraft: (open) => {
       hud.toggleCraft(open);
     },
@@ -157,11 +196,47 @@ const nearestWork = (): Prop | null => {
     const dd = (prop.x - x) ** 2 + (prop.z - z) ** 2;
     if (dd >= d) continue;
     const verb = verbFor(game, prop);
-    if (verb !== 'chop' && verb !== 'mine' && verb !== 'pick' && verb !== 'gather' && verb !== 'fuel') continue;
+    if (verb !== 'chop' && verb !== 'mine' && verb !== 'pick' && verb !== 'gather' && verb !== 'fuel' && verb !== 'collect') continue;
     d = dd;
     best = prop;
   }
   return best;
+};
+
+/** E: eat the food that most needs eating (the least fresh one that will not upset her). */
+const eatSomething = (): void => {
+  let best = -1;
+  let score = Infinity;
+  for (let i = 0; i < bagSize(game.inv); i++) {
+    const s = game.inv.slots[i];
+    const food = s ? ITEMS[s.item].food : undefined;
+    if (!s || !food) continue;
+    const sc = (s.fresh ?? 1) + (food.mood < -2 ? 10 : 0);
+    if (sc < score) {
+      score = sc;
+      best = i;
+    }
+  }
+  if (best >= 0) send({ type: 'eat', slot: best });
+  else hud.toast('背包里没有吃的');
+};
+/** R: roast something raw at the nearest burning fire. */
+const ROAST_ORDER: ItemId[] = ['clam', 'egg', 'berry', 'pinecone'];
+const roastSomething = (): void => {
+  const item = ROAST_ORDER.find((i) => countOf(game.inv, i) > 0);
+  if (!item) return hud.toast('没有能烤的（浆果、鸟蛋、蛤蜊、松果）');
+  let fire: Prop | null = null;
+  let d = 10 * 10;
+  for (const p of world.props) {
+    if ((p.kind !== 'campfire' && p.kind !== 'firepit') || (p.fuel ?? 0) <= 0) continue;
+    const dd = (p.x - world.player.x) ** 2 + (p.z - world.player.z) ** 2;
+    if (dd < d) {
+      d = dd;
+      fire = p;
+    }
+  }
+  if (!fire) return hud.toast(NOTE.noFire);
+  send({ type: 'roast', id: fire.id, item });
 };
 
 window.addEventListener('keydown', (event) => {
@@ -178,8 +253,13 @@ window.addEventListener('keydown', (event) => {
     else hud.toast('附近没有能动手的东西');
   } else if (event.code === 'KeyC') {
     hud.toggleCraft();
+  } else if (event.code === 'KeyE') {
+    eatSomething();
+  } else if (event.code === 'KeyR') {
+    roastSomething();
   } else if (event.code === 'Escape') {
     if (placing !== null) placing = null;
+    else if (hud.cookOpen !== null) hud.openCook(null);
     else if (hud.craftOpen) hud.toggleCraft(false);
     else send({ type: 'cancel' });
   } else if (/^Digit[0-9]$/.test(event.code)) {
@@ -282,6 +362,29 @@ const handle = (events: GameEvent[]): void => {
       case 'note':
         hud.toast(NOTE[e.note]);
         if (e.note === 'bench') hud.toggleCraft(true);
+        if (e.note === 'pot') hud.openCook(lastInteract);
+        break;
+      case 'ate': {
+        const f = e.effect;
+        const bits = [f.hunger ? `饱腹${f.hunger > 0 ? '+' : ''}${f.hunger}` : '', f.health ? `生命${f.health > 0 ? '+' : ''}${f.health}` : '', f.mood ? `心情${f.mood > 0 ? '+' : ''}${f.mood}` : ''].filter(Boolean);
+        hud.toast(`吃了${ITEMS[e.item].name} · ${bits.join(' ')}`, 'gain');
+        break;
+      }
+      case 'roasted':
+        hud.toast(`烤好了：${ITEMS[e.to].name}`, 'gain');
+        gained.delete(e.to);
+        break;
+      case 'cooking':
+        hud.toast('咕嘟咕嘟……');
+        break;
+      case 'spoiled':
+        hud.toast(`${ITEMS[e.item].name}放坏了`);
+        break;
+      case 'died':
+        hud.toast(e.permanent ? '小灯倒下了……' : '小灯倒下了，化作一缕轻烟飘回火边');
+        break;
+      case 'revived':
+        hud.toast('小灯在火边醒了过来', 'gain');
         break;
       default:
         break;
@@ -296,7 +399,7 @@ let swingTo: number | null = null;
 const frame = (now: number): void => {
   const dt = last === 0 ? 0 : Math.min(0.1, (now - last) / 1000);
   last = now;
-  const stepped = stepClock(acc, dt);
+  const stepped = started ? stepClock(acc, dt) : { ticks: 0, rest: 0 };
   acc = stepped.rest;
   const dir = stickToWorld(keysToStick({
     w: keys.has('KeyW'),
@@ -337,9 +440,11 @@ const frame = (now: number): void => {
     else view.yawBy(Math.sign(diff) * Math.min(Math.abs(diff), 140 * dt));
   }
   view.setFocus(world.player.x, ground + 0.75, world.player.z);
+  const ghostly = game.ghost !== null;
   view.setHero({
     x: world.player.x,
-    y: ground,
+    y: ghostly ? ground + 0.22 + Math.sin(now / 420) * 0.07 : ground,
+    ghost: ghostly ? 1 : 0,
     z: world.player.z,
     yaw: world.player.yaw,
     phase: moving ? gait : now / 1000 * 2,
@@ -367,6 +472,26 @@ const frame = (now: number): void => {
   }
   if (fire && fire.flame === false && best < Infinity) fire = null;
   view.setFire(fire);
+
+  // Survival on the page: the night mist outside the lights (the same radii the sim uses), the
+  // mist closing in on 小灯, and low mood fading the picture.
+  const near = lights(game)
+    .map((l) => ({ x: l.x, z: l.z, radius: l.radius, d: Math.hypot(l.x - world.player.x, l.z - world.player.z) }))
+    .sort((a, b) => a.d - b.d)
+    .slice(0, 4);
+  const sec = ((world.time % DAY_SECONDS) + DAY_SECONDS) % DAY_SECONDS;
+  const smooth = (a: number, b: number, x: number): number => {
+    const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+    return t * t * (3 - 2 * t);
+  };
+  view.setSurvival({
+    lights: near,
+    night: smooth(305, 335, sec) * (1 - smooth(435, 465, sec)),
+    near: Math.min(1, game.mist / MIST.push),
+    low: smooth(110, 30, game.vitals.mood),
+  });
+  vitalsHud.update(game);
+  if (game.over) showOver(overlay, Math.floor(world.time / DAY_SECONDS) + 1);
   view.setPhase(((world.time % DAY_SECONDS) + DAY_SECONDS) % DAY_SECONDS / DAY_SECONDS);
 
   // Placement preview, or a hint for what is under the mouse.

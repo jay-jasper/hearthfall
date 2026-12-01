@@ -2,7 +2,7 @@ export { CELL_H, CHUNK, ISLAND_DIMS, ORBIT_DIMS, SEA_Y } from './core/dims';
 export type { WorldDims } from './core/dims';
 export { DRAG_THRESHOLD_PX } from './render/follow-cam';
 export { createIslandView } from './render/view';
-export type { IslandCameraSettings, IslandContent, IslandFire, IslandGhost, IslandOptions, IslandProp, IslandRay, IslandStats, IslandView } from './render/view';
+export type { IslandCameraSettings, IslandContent, IslandFire, IslandGhost, IslandSurvival, IslandOptions, IslandProp, IslandRay, IslandStats, IslandView } from './render/view';
 export type { HeldTool, PotState } from './island/props';
 export type { HeroAct } from './island/hero';
 export type { DayPart } from './life/api';

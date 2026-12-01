@@ -214,6 +214,12 @@ uniform vec2 uInkPx;       // the zooms (CSS pixels per unit) called far and nea
 uniform float uFlat;       // 0 stars on the sky, to 1 stars on the page (a narrow field of view: eyecam.ts)
 uniform vec3 uMoon;        // the moon's direction
 uniform vec4 uHaze;       // dusk haze: peach rgb, strength w
+uniform vec3 uLights[4];   // M3: campfire lights (x, z, radius; radius < 0 unused)
+uniform float uNightMist;  // the night mist outside them, 0–1
+uniform float uMistNear;   // the mist closing in on 小灯, 0–1
+uniform float uDesaturate; // low mood: the colour drains
+uniform float uInkJitter;  // low mood: the lines shake
+uniform vec3 uHero;        // 小灯's feet: the mist thins round her so the player stays readable
 uniform vec2 uPaperFar;    // distance along the view where drawing fades into the paper (start, end)
 float gInner = 1.0;
 vec3 gWeights = vec3(1.0);
@@ -460,7 +466,12 @@ void main(){
 #endif
 #ifndef INK_TEX
   float weight = mix(1.0, 0.45 + 1.25 * pen.z * pen.z + 0.1 * pen.z, steady);
-  float e = edge(vUv + pen.xy * uWobble * uPR / uOut, thick * weight);
+#ifdef PERSP
+  float shake = uInkJitter > 0.0 ? uInkJitter * (1.6 + 1.2 * sin(uTime * 7.0 + pen.z * 6.0)) : 0.0;
+#else
+  float shake = 0.0;
+#endif
+  float e = edge(vUv + pen.xy * (uWobble + shake) * uPR / uOut, thick * weight);
 #else
   float e = texture(tInk, vUv).r;
 #endif
@@ -789,6 +800,74 @@ void main(){
         g = mix(g, gradeFlat(oc / ow, 0.8), a * 0.15);
       }
     }
+  }
+#endif
+
+#ifdef PERSP
+  // ---- M3 survival, painted over the finished picture before the paper grain.
+  // The night mist: a cool wash lying on everything outside the campfires' light. Where it meets the
+  // light the pigment gathers into a darker, uneven edge (a watercolour backrun), so the circle of
+  // firelight reads as painted, and a warm rim lies just inside it.
+  if (uNightMist > 0.002) {
+    float pxw2;
+    vec3 wp2 = worldAt(vUv, pxw2);
+    float dmin = 1e4;
+    for (int i = 0; i < 4; i++) {
+      vec3 L = uLights[i];
+      if (L.z < 0.0) continue;
+      dmin = min(dmin, length(wp2.xz - L.xy) - L.z);
+    }
+    if (bg > 0.5) dmin = 1e4; //          bare paper and sky lie outside every light
+    float wob = (n2(wp2.xz * 1.7 + 3.0) - 0.5) * 0.55 + (n2(wp2.xz * 5.3) - 0.5) * 0.18;
+    float d = dmin + wob;
+    float outside = smoothstep(-0.2, 0.45, d);
+    float drift = n2(wp2.xz * 0.33 + vec2(uTime * 0.05, -uTime * 0.03)) * 0.6 + n2(wp2.xz * 0.9 - uTime * 0.04) * 0.4;
+    // Pale and cool, like fog over a page at night: it lifts the darks and flattens the colour.
+    vec3 mistC = mix(uFogCol, vec3(0.66, 0.68, 0.8), 0.6) * 0.9;
+    vec3 toHero = wp2 - uHero;
+    float clear = 1.0 - 0.7 * (1.0 - smoothstep(0.35, 0.9, length(toHero.xz))) * step(-0.2, toHero.y) * step(toHero.y, 1.5);
+    float m = uNightMist * outside * clear;
+    float lumM = dot(g, LUM);
+    g = mix(g, vec3(lumM), m * 0.55);
+    g = mix(g, mistC, clamp(m * (0.5 + 0.32 * drift), 0.0, 0.85));
+    // The edge: pigment gathers just outside the light (a backrun), and a warm ochre rim lies inside.
+    float backrun = exp(-max(d, 0.0) * 3.5) * smoothstep(-0.2, 0.1, d);
+    g = mix(g, mistC * 0.58, uNightMist * backrun * 0.5);
+    float rim = exp(-pow((d + 0.3) * 7.0, 2.0)) * (1.0 - bg) * (0.6 + 0.4 * n2(wp2.xz * 3.1));
+    g = mix(g, g * vec3(1.25, 1.05, 0.78) + vec3(0.05, 0.03, 0.0), uNightMist * rim * 0.45);
+    // Inside, the firelight keeps its warmth.
+    g *= mix(vec3(1.0), vec3(1.07, 1.0, 0.88), uNightMist * (1.0 - outside) * (1.0 - bg));
+  }
+  // Low mood: the colour drains toward the paper, a "small mist in the heart".
+  if (uDesaturate > 0.002) {
+    float l = dot(g, LUM);
+    g = mix(g, vec3(l), uDesaturate);
+    g = mix(g, uFogCol, uDesaturate * 0.15);
+  }
+  // The mist closing in: a soft cold wash creeping from the screen's edges, and slow drifting ink
+  // dots, both as strong as the mist on 小灯.
+  float creep = max(uMistNear, uDesaturate * 0.35);
+  if (creep > 0.002) {
+    vec2 q = (vUv - 0.5) * vec2(uOut.x / uOut.y, 1.0);
+    float r = length(q) + (n2(fc * 0.006 + uTime * 0.05) - 0.5) * 0.22 + (n2(fc * 0.02) - 0.5) * 0.06;
+    float edgeMist = smoothstep(0.95 - 0.62 * creep, 1.2 - 0.25 * creep, r) * min(1.0, creep * 1.4);
+    vec3 cold = mix(uFogCol, vec3(0.7, 0.73, 0.82), 0.5);
+    g = mix(g, cold, edgeMist * 0.88);
+  }
+  if (uMistNear > 0.002) {
+    float cell = 34.0 * uPR;
+    vec2 flow = vec2(sin(uTime * 0.11) * 9.0, uTime * 7.0) * uPR;
+    vec2 p = (fc + flow) / cell;
+    vec2 id = floor(p);
+    vec2 jitter = vec2(h1(id + 1.7), h1(id + 9.3));
+    vec2 c = id + 0.2 + jitter * 0.6 + 0.12 * vec2(sin(uTime * 0.7 + id.y), cos(uTime * 0.6 + id.x));
+    float dist = length(p - c) * cell / uPR;
+    float size = 1.2 + 2.2 * h1(id + 4.1);
+    float on = step(h1(id + 2.9), uMistNear * 0.75);
+    vec2 q2 = (vUv - 0.5) * vec2(uOut.x / uOut.y, 1.0);
+    float toward = smoothstep(0.15, 0.8, length(q2));
+    float dotA = (1.0 - smoothstep(size * 0.5, size, dist)) * on * (0.35 + 0.65 * toward) * 0.75;
+    g = mix(g, uInk, dotA);
   }
 #endif
 

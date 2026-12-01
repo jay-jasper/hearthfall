@@ -66,6 +66,18 @@ export interface IslandProp {
   pot?: PotState;
 }
 
+/** What the composite needs to paint survival (all 0 by day with nothing wrong). */
+export interface IslandSurvival {
+  /** Up to four lights (x, z, radius): inside them the night mist parts. */
+  lights: readonly { x: number; z: number; radius: number }[];
+  /** 0 by day, 1 deep in the night: how thick the mist lies outside the lights. */
+  night: number;
+  /** 0–1: the mist closing in on 小灯 (screen edges and drifting ink dots). */
+  near: number;
+  /** 0 content, 1 very low mood: the page fades and its lines shake. */
+  low: number;
+}
+
 /** The fire whose light and flame the view draws (one at a time: the one nearest 小灯). */
 export interface IslandFire {
   x: number;
@@ -124,6 +136,8 @@ export interface IslandView {
   setProp(prop: IslandProp): void;
   removeProp(id: number): void;
   setFire(fire: IslandFire | null): void;
+  /** M3: the night mist outside the campfires' light, the mist closing in on 小灯, and her mood. */
+  setSurvival(state: IslandSurvival): void;
   /** The tool in 小灯's right hand, or none. */
   setHeld(tool: HeldTool | null): void;
   setGhost(ghost: IslandGhost | null): void;
@@ -412,6 +426,14 @@ export function createIslandView(canvas: HTMLCanvasElement, opts: IslandOptions 
     uPaperFar: { value: new THREE.Vector2(FOG_REACH * 0.34, FOG_REACH * 0.88) },
     // Dusk haze: peach colour (rgb) and strength (w), washed over the far and upper picture.
     uHaze: { value: new THREE.Vector4(1, 0.78, 0.66, 0) },
+    // M3 survival: lights (x, z, radius) the night mist parts round, its strength, the mist on
+    // 小灯, and low mood (desaturate, ink jitter).
+    uLights: { value: [0, 1, 2, 3].map(() => new THREE.Vector3(0, 0, -1)) },
+    uNightMist: { value: 0 },
+    uMistNear: { value: 0 },
+    uDesaturate: { value: 0 },
+    uInkJitter: { value: 0 },
+    uHero: v3(),
   };
   const compositeMaterial = new THREE.RawShaderMaterial({
     glslVersion: THREE.GLSL3,
@@ -662,6 +684,8 @@ export function createIslandView(canvas: HTMLCanvasElement, opts: IslandOptions 
   let fps = 0;
   let lastMs = 0;
   let hero: HeroPose | null = null;
+  let ghostNow = 0;
+  let survival: IslandSurvival = { lights: [], night: 0, near: 0, low: 0 };
   let blockIds = new Set<number>();
   let eyeNow: EyeFrame | null = null;
   let slotGeneration = slots.generation;
@@ -704,10 +728,13 @@ export function createIslandView(canvas: HTMLCanvasElement, opts: IslandOptions 
   const poseHero = (): void => {
     if (!hero) return;
     const matrices = heroMatrices(hero);
+    const ghost = hero.ghost ?? 0;
     for (const [name, slot] of heroSlots) {
       const matrix = matrices[name as keyof typeof matrices];
       if (matrix) slots.setMatrix(slot, matrix);
+      if (ghost !== ghostNow) slots.setParams(slot, 1, 0, ghost * 0.62, 0);
     }
+    ghostNow = ghost;
     for (const [tool, slot] of toolSlots) {
       const on = tool === held;
       slots.setVisible(slot, on);
@@ -787,6 +814,9 @@ export function createIslandView(canvas: HTMLCanvasElement, opts: IslandOptions 
     },
     setHero(pose) {
       hero = pose;
+    },
+    setSurvival(state) {
+      survival = state;
     },
     setOccluders(ids) {
       blockIds = new Set(ids);
@@ -998,6 +1028,15 @@ export function createIslandView(canvas: HTMLCanvasElement, opts: IslandOptions 
       cu.uChroma.value = grade.chroma;
       cu.uContrast.value = grade.contrast;
       cu.uGlow.value = grade.glow;
+      for (let i = 0; i < 4; i++) {
+        const l = survival.lights[i];
+        cu.uLights.value[i]!.set(l ? l.x : 0, l ? l.z : 0, l ? l.radius : -1);
+      }
+      cu.uNightMist.value = survival.night;
+      if (hero) cu.uHero.value.set(hero.x, hero.y, hero.z);
+      cu.uMistNear.value = survival.near;
+      cu.uDesaturate.value = survival.low * 0.8;
+      cu.uInkJitter.value = survival.low;
       cu.uStars.value = grade.stars;
       const dotL = (a: readonly [number, number, number]): number => a[0] * LIGHT[0] + a[1] * LIGHT[1] + a[2] * LIGHT[2];
       cu.uLightView.value.set(dotL(eye.right), dotL(eye.up), -dotL(eye.forward));

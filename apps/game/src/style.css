@@ -142,3 +142,38 @@ button:hover { background: #fff; }
 .toast.fade { opacity: 0; }
 #hint { position: fixed; left: 0; top: 0; padding: 3px 9px; font-size: 13px; background: rgba(251, 247, 238, 0.92); border: 1px solid rgba(58, 47, 42, 0.3); border-radius: 8px; pointer-events: none !important; white-space: nowrap; }
 #hint[hidden] { display: none; }
+
+/* ---- M3: the vitals dials, food freshness, the 咕嘟锅 panel, the start and end cards ---- */
+#vitals { position: fixed; left: 16px; bottom: 14px; display: flex; gap: 6px; align-items: flex-end; padding: 6px 10px 4px; background: rgba(242, 237, 227, 0.9); border: 1px solid rgba(58, 47, 42, 0.4); border-radius: 14px; box-shadow: 0 8px 24px rgba(58, 47, 42, 0.1); pointer-events: none !important; }
+#vitals .dial { position: relative; width: 58px; display: grid; justify-items: center; }
+#vitals .dial svg { width: 58px; height: 58px; display: block; }
+#vitals .dial .arc { transition: stroke-dashoffset 0.6s ease; }
+#vitals .num { font-size: 13px; font-weight: 600; line-height: 1; margin-top: -2px; }
+#vitals .name { font-size: 10px; opacity: 0.65; }
+#vitals .dial.low svg { animation: lowpulse 1.6s ease-in-out infinite; }
+@keyframes lowpulse { 50% { transform: scale(0.94); opacity: 0.75; } }
+#vitals .status { position: absolute; left: 0; bottom: calc(100% + 6px); white-space: nowrap; padding: 3px 10px; font-size: 13px; background: rgba(232, 234, 240, 0.94); border: 1px solid rgba(58, 47, 42, 0.3); border-radius: 999px; }
+#vitals .status[hidden], #vitals .status:empty { display: none; }
+.slot .wear.fresh i { background: var(--fresh, #7fa266); }
+
+#cook { position: fixed; right: 16px; top: 16px; width: min(360px, calc(100vw - 32px)); padding: 12px 14px; background: rgba(242, 237, 227, 0.96); border: 1px solid rgba(58, 47, 42, 0.4); border-radius: 14px; box-shadow: 0 8px 24px rgba(58, 47, 42, 0.12); }
+#cook[hidden] { display: none; }
+#cook header { display: flex; justify-content: space-between; align-items: center; font-size: 20px; letter-spacing: 0.08em; }
+#cook .close { padding: 0 10px; font-size: 18px; }
+#cook .in { display: flex; gap: 6px; margin: 10px 0 6px; }
+#cook .in .slot { width: 50px; height: 50px; }
+#cook .guess { font-size: 13px; margin: 2px 0 8px; min-height: 1.4em; }
+#cook .guess b { color: #8a4f2c; }
+#cook h3 { margin: 8px 0 6px; font-size: 13px; font-weight: 600; border-bottom: 1px dashed rgba(58, 47, 42, 0.3); padding-bottom: 3px; }
+#cook .pantry { display: flex; flex-wrap: wrap; gap: 4px; }
+#cook .empty-note { font-size: 12px; opacity: 0.7; }
+#cook .go { margin-top: 10px; width: 100%; }
+#cook .go:disabled { opacity: 0.55; cursor: default; }
+
+#start, #over { position: fixed; inset: 0; display: grid; place-items: center; background: rgba(242, 237, 227, 0.35); backdrop-filter: blur(1.5px); }
+#start .card, #over .card { width: min(440px, calc(100vw - 40px)); padding: 22px 26px 20px; background: rgba(251, 247, 238, 0.97); border: 1px solid rgba(58, 47, 42, 0.45); border-radius: 18px; box-shadow: 0 14px 40px rgba(58, 47, 42, 0.16); }
+#start h1, #over h1 { margin: 0 0 8px; font-size: 30px; letter-spacing: 0.14em; font-weight: normal; }
+#start p, #over p { font-size: 14px; line-height: 1.6; margin: 0 0 14px; }
+#start label { display: block; margin: 8px 0; font-size: 15px; cursor: pointer; }
+#start label small { display: block; margin-left: 24px; font-size: 12px; opacity: 0.65; }
+#start .go, #over button { margin-top: 12px; padding: 7px 26px; font-size: 16px; }

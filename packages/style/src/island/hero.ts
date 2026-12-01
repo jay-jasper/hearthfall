@@ -390,6 +390,8 @@ export interface HeroPose {
   /** Working: which motion, and how far through one swing (0–1). */
   act?: HeroAct | null;
   actT?: number;
+  /** 0 alive, up to 1 a ghost: the body hollows to an ink shell. */
+  ghost?: number;
 }
 
 const ease = (t: number): number => t * t * (3 - 2 * t);
