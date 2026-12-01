@@ -449,6 +449,27 @@ vec3 stoneRelief(vec3 n, float k, out float hollow){
   return normalize(n - g * k);
 }
 
+// Bark: long upright ridges and furrows that wander, and a fine grain, in two upright planes (x–y
+// and z–y) blended by which way the face looks, so a round trunk needs no seam.
+float barkH(vec2 q, out float furrow){
+  float f = n2(vec2(q.x * 11.0 + n2(vec2(q.y * 0.9, q.x * 2.0)) * 1.6, q.y * 1.3));
+  furrow = abs(f * 2.0 - 1.0);                              // 0 on a ridge's crest, 1 in a furrow
+  return (1.0 - furrow) * 0.014 + n2(q * vec2(34.0, 5.0)) * 0.003;
+}
+vec3 barkRelief(vec3 n, out float furrow){
+  float wx = n.x * n.x / max(n.x * n.x + n.z * n.z, 1e-4);   // faces looking along x read the z–y plane
+  const float e = 0.01;
+  float fa, fb, fx;
+  vec2 qa = vec2(vW.z, vW.y), qb = vec2(vW.x, vW.y);
+  float ha = barkH(qa, fa), hb = barkH(qb, fb);
+  vec3 ga = (barkH(qa + vec2(e, 0.0), fx) - ha) / e * vec3(0.0, 0.0, 1.0) + (barkH(qa + vec2(0.0, e), fx) - ha) / e * vec3(0.0, 1.0, 0.0);
+  vec3 gb = (barkH(qb + vec2(e, 0.0), fx) - hb) / e * vec3(1.0, 0.0, 0.0) + (barkH(qb + vec2(0.0, e), fx) - hb) / e * vec3(0.0, 1.0, 0.0);
+  vec3 g = mix(gb, ga, wx);
+  g -= dot(g, n) * n;
+  furrow = mix(fb, fa, wx);
+  return normalize(n - g);
+}
+
 // The stepped tone for a normal: 1 lit, down to 0.66 facing away.
 float toneOf(vec3 n){
   float d = dot(n, uLight);
@@ -1057,10 +1078,31 @@ void main(){
       float arc = lineAA(abs(length(f) - 0.2), 0.035) * step(f.y, 0.03) * step(0.5, r);
       col = shade(base, mix(s, 1.0, 0.3)) * (0.95 + 0.1 * n2(p * 0.33 + 2.0));
       col = mix(col, col * vec3(0.62, 0.78, 0.6), arc * fade(0.18));
+      // Backlit (the eye looking toward the sun): light comes through the leaves, a warm yellow-green
+      // in the crown's shaded side and brightest round its edge, laid in soft dabs.
+      {
+        vec3 look = normalize(vW - uZOrigin);
+        float toward = smoothstep(0.05, 0.55, dot(look, uLight)) * (1.0 - uGlow);
+        if (toward > 0.0) {
+          float behind = smoothstep(-0.15, 0.55, -dot(n, uLight));      // the side turned from the sun
+          float edge = pow(1.0 - abs(dot(n, -look)), 2.0);
+          float dab = 0.75 + 0.5 * n2(p * 0.7 + 5.0);
+          vec3 through = base * vec3(1.15, 1.25, 0.55) + vec3(0.05, 0.06, 0.0);
+          col = mix(col, through, clamp((behind * 0.4 + edge * 0.45) * dab, 0.0, 0.65) * toward);
+        }
+      }
     } else if (pat == 18) {
       // ── bark: broken upright strokes
       float x = along * 18.0 + sin(vW.y * 9.0) * 0.6;
       pen = lineAA(abs(fract(x) - 0.5), 0.12) * step(0.4, h1(vec2(floor(x), floor(vW.y * 3.0)))) * 0.24 * fade(0.055);
+      // Grain: the light rides up the ridges and the furrows hold a darker, cooler brown.
+      float nearB = fade(0.09);
+      if (nearB > 0.0) {
+        float furrow;
+        vec3 nb = barkRelief(n, furrow);
+        col *= 1.0 + clamp(dot(nb, uLight) - dot(n, uLight), -0.4, 0.4) * 0.9 * nearB;
+        col = mix(col, col * vec3(0.8, 0.8, 0.86), smoothstep(0.55, 0.95, furrow) * 0.45 * nearB);
+      }
     } else if (pat == 19) {
       // ── stripes: awning bands of the surface colour and white
       float a = (top ? vW.x : dot(vW.xz, tang)) * 4.0;

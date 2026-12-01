@@ -50,4 +50,13 @@ describe('per-pixel relief', () => {
     expect(branch(21)).toContain('atan(off.x, off.z) * 72.0');   // a whole number of threads round: no seam
     expect(surfaceFragment).toContain('uSkyTint * 0.19');
   });
+
+  test('trees: leaves let the light through when the eye looks toward the sun (not at night), bark has a grain', () => {
+    const leaves = branch(17);
+    expect(leaves).toContain('dot(look, uLight)');
+    expect(leaves).toContain('(1.0 - uGlow)');
+    const bark = branch(18);
+    expect(bark).toContain('barkRelief(n, furrow)');
+    expect(bark).toContain('fade(0.09)');
+  });
 });
