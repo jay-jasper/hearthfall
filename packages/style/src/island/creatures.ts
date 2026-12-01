@@ -38,9 +38,15 @@ const SPHERE: readonly (readonly [number, number])[] = Array.from({ length: 17 }
   return [Math.abs(Math.cos(t)) < 1e-9 ? 0 : Math.cos(t), Math.sin(t)] as const;
 });
 
-/** One smooth round part, painted plain. */
+// M5: their round bodies take the soft ink id 小灯's face uses: less of the watercolour mottling
+// (it read as blotches on a body this size seen close) and no seams between their own soft parts;
+// the outline and the depth edges (a head in front of a body) are still inked.
+const SOFT_BODY_INK = 65534;
+
+/** One smooth round part, painted plain. `ink` names the part (kept for reading the code). */
 function ball(b: MeshBuilder, x: number, y: number, z: number, rx: number, ry: number, rz: number, color: string, ink: string, segments = 18): void {
-  b.setColor(color).setPattern(PATTERN.none).setInk(ink).setSway(0);
+  void ink;
+  b.setColor(color).setPattern(PATTERN.none).setInkId(SOFT_BODY_INK).setSway(0);
   b.at(translation(x, y, z), () => {
     b.scale(rx, ry, rz);
     b.lathe(SPHERE, { segments, smooth: true });
