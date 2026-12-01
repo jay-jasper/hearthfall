@@ -31,6 +31,9 @@ export function propShape(prop: Prop): { top: number; pick: number; hide: number
     case 'campfire': return { top: 0.45, pick: 0.55, hide: 0 };
     case 'firepit': return { top: 0.45, pick: 0.6, hide: 0 };
     case 'bench': return { top: 0.85, pick: 0.55, hide: 0.5 };
+    case 'pot': return { top: 0.8, pick: 0.5, hide: 0 };
+    case 'clam': return { top: 0.15, pick: 0.3, hide: 0 };
+    case 'drop': return { top: 0.35, pick: 0.35, hide: 0 };
   }
 }
 

@@ -12,6 +12,8 @@ export interface Stack {
   count: number;
   /** Tools, clothes and the torch: uses or ticks left. Such items never stack. */
   durability?: number;
+  /** Food: 1 fresh … 0 spoiled. Stacks that merge average it by count. */
+  fresh?: number;
 }
 
 export interface Inventory {
@@ -31,6 +33,12 @@ export function bagSize(inv: Inventory): number {
 
 const stackOf = (item: ItemId): number => ITEMS[item].stack;
 const worn = (item: ItemId): boolean => ITEMS[item].durability !== undefined;
+const perishable = (item: ItemId): boolean => ITEMS[item].food !== undefined;
+
+function blend(s: Stack, count: number, fresh: number | undefined): void {
+  if (s.fresh === undefined) return;
+  s.fresh = (s.fresh * s.count + (fresh ?? 1) * count) / (s.count + count);
+}
 
 /** How many of `item` the open slots could take. */
 export function roomFor(inv: Inventory, item: ItemId): number {
@@ -45,7 +53,7 @@ export function roomFor(inv: Inventory, item: ItemId): number {
 }
 
 /** Adds what fits; returns how many did not. Partial stacks fill first, then empty slots in order. */
-export function addItem(inv: Inventory, item: ItemId, count: number, durability?: number): number {
+export function addItem(inv: Inventory, item: ItemId, count: number, durability?: number, fresh?: number): number {
   let left = Math.max(0, Math.floor(count));
   const max = stackOf(item);
   const size = bagSize(inv);
@@ -54,6 +62,7 @@ export function addItem(inv: Inventory, item: ItemId, count: number, durability?
       const s = inv.slots[i];
       if (s && s.item === item && s.count < max) {
         const take = Math.min(left, max - s.count);
+        blend(s, take, fresh);
         s.count += take;
         left -= take;
       }
@@ -64,6 +73,7 @@ export function addItem(inv: Inventory, item: ItemId, count: number, durability?
     const take = Math.min(left, max);
     const stack: Stack = { item, count: take };
     if (worn(item)) stack.durability = durability ?? ITEMS[item].durability;
+    if (perishable(item)) stack.fresh = fresh ?? 1;
     inv.slots[i] = stack;
     left -= take;
   }
@@ -149,6 +159,7 @@ export function moveSlot(inv: Inventory, from: number, to: number): boolean {
   if (!a) return false;
   if (b && b.item === a.item && !worn(a.item)) {
     const take = Math.min(a.count, stackOf(a.item) - b.count);
+    blend(b, take, a.fresh);
     b.count += take;
     a.count -= take;
     if (a.count === 0) inv.slots[from] = null;

@@ -3,7 +3,7 @@ export type { ClockStep } from './tick';
 export { createWorld, countProps, ISLAND_SIZE, columnAt } from './world/gen';
 export { worldHash } from './world/hash';
 export { BIOME } from './world/types';
-export type { BiomeId, PlayerState, Prop, PropKind, TreeStage, World } from './world/types';
+export type { BiomeId, LootStack, PlayerState, Prop, PropKind, TreeStage, World } from './world/types';
 export { keysToStick, stickToWorld } from './player/intent';
 export type { Stick, WorldDir } from './player/intent';
 export { PLAYER_RADIUS, WALK_SPEED, hitsProp, standable, stepPlayer } from './player/move';
@@ -14,7 +14,10 @@ export type { ClockFace, DayPart } from './time';
 export { propShape } from './player/pick';
 export { moveBy } from './player/move';
 export { ITEMS, ITEM_IDS } from './content/items';
-export type { ItemDef, ItemId, StructureKind } from './content/items';
+export type { FoodDef, FoodTag, ItemDef, ItemId, StructureKind } from './content/items';
+export { COOK_SECONDS, DISHES, POT_SLOTS, cook, isIngredient, sumTags, tagsOf } from './content/food';
+export { GHOST, LOW_MOOD, MIST, RATES, START, TIDE, VITALS, eatEffect, inLight } from './game/survive';
+export type { GameOptions, Vitals } from './game/survive';
 export { BENCH_REACH, RECIPES, recipeById } from './content/recipes';
 export type { Recipe } from './content/recipes';
 export { BAG_SLOTS, BASKET_SLOTS, addItem, bagSize, countOf, createInventory, roomFor, totals } from './inventory/inventory';
@@ -28,7 +31,10 @@ export {
   TIMES,
   benchNear,
   canPlace,
+  cookBlock,
   craftBlock,
+  homeSpot,
+  swingTime,
   createGame,
   gameHash,
   lightRadius,

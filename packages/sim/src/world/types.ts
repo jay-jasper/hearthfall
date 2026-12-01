@@ -1,3 +1,5 @@
+import type { ItemId } from '../content/items';
+
 export const BIOME = {
   water: 0,
   sand: 1,
@@ -8,7 +10,17 @@ export const BIOME = {
 
 export type BiomeId = (typeof BIOME)[keyof typeof BIOME];
 /** Generated kinds first; then what play makes: stumps, and the structures you place. */
-export type PropKind = 'tree' | 'rock' | 'grass' | 'berry' | 'stump' | 'campfire' | 'firepit' | 'bench';
+export type PropKind = 'tree' | 'rock' | 'grass' | 'berry' | 'stump' | 'campfire' | 'firepit' | 'bench'
+  // M3: the 咕嘟锅, clams the tide brings, and a little bundle of things dropped in the mist.
+  | 'pot' | 'clam' | 'drop';
+
+/** A stack lying on the ground (same shape as a bag stack). */
+export interface LootStack {
+  item: ItemId;
+  count: number;
+  durability?: number;
+  fresh?: number;
+}
 
 /** A tree's growth. Generated trees are big; a planted pinecone starts as a sapling. */
 export type TreeStage = 'sapling' | 'small' | 'big';
@@ -36,6 +48,10 @@ export interface Prop {
   next?: number;
   /** Campfires: seconds of fuel left. */
   fuel?: number;
+  /** 咕嘟锅: the dish in it (cooking while `next` is set, ready once it is cleared). */
+  dish?: ItemId;
+  /** Dropped bundles: what is in them. */
+  loot?: LootStack[];
 }
 
 export interface PlayerState {

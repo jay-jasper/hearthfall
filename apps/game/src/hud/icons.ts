@@ -47,11 +47,36 @@ const DRAW: Record<ItemId, () => string> = {
     wash('M16 21 Q10 16 14 8 Q15 12 18 10 Q23 15 16 21 Z', '#f6a23c', 0.95) +
     [4, 9, 15, 21, 27].map((x, i) => dot(x + 0.5, 24 + (i % 2) * 2, 3, i % 2 ? '#a19c90' : '#8f8a80')).join(''),
   bench: () => both('M3 12 L29 12 L29 16 L3 16 Z', '#b0814f') + line('M6 16 L5 28 M26 16 L27 28 M6 23 H26', 2) + dot(23, 9.5, 2.6, '#9d988c'),
-  pot: () => both('M6 13 L26 13 Q27 27 16 27 Q5 27 6 13 Z', '#8c8a84') + line('M4 13 H28 M11 9 Q16 6 21 9', 1.4),
+  pot: () => both('M7 13 Q4 20 9 25 Q16 29 23 25 Q28 20 25 13 Z', '#b86d4b') + both('M6 13 Q16 6 26 13 Z', '#a96446', 1.3) + line('M15 8 L17 8 M8 19 Q16 22 24 19', 1.1),
   chest: () => both('M5 12 L27 12 L27 26 L5 26 Z', '#a8774c') + both('M5 12 Q16 5 27 12 Z', '#b98a5a') + line('M14 16 H18 V20 H14 Z', 1.1),
   fence: () => line('M8 27 V8 M16 27 V6 M24 27 V8 M4 13 H28 M4 21 H28', 2) + line('M8 8 L6 10 M16 6 L14 8 M24 8 L22 10', 1),
   hut: () => both('M5 15 L16 5 L27 15 Z', '#c6a467') + both('M8 15 H24 V27 H8 Z', '#d8c39a') + line('M14 27 V20 H18 V27', 1.2),
+  greens: () => both('M16 27 Q6 22 8 10 Q15 13 16 27 Z', '#7fa652') + both('M16 27 Q26 21 24 8 Q17 12 16 27 Z', '#93b862') + line('M16 27 V14 M11 17 L16 21 M21 15 L16 20', 1),
+  egg: () => both('M16 5 Q25 11 24 20 Q22 27 16 27 Q10 27 8 20 Q7 11 16 5 Z', '#efe3c8') + dot(13, 14, 1.1, '#b9a98c') + dot(19, 19, 0.9, '#b9a98c'),
+  clam: () => both('M5 21 Q8 8 16 7 Q24 8 27 21 Q16 26 5 21 Z', '#efdcc6') + line('M16 8 L16 23 M11 10 L9 22 M21 10 L23 22', 0.9),
+  roastberry: () => dot(12, 19, 5.5, '#9e3b33') + dot(20, 21, 5, '#8f352e') + dot(17, 13, 4.5, '#a84236') + line('M9 9 Q11 6 9 3 M14 8 Q16 5 14 2', 1),
+  roastegg: () => both('M16 5 Q25 11 24 20 Q22 27 16 27 Q10 27 8 20 Q7 11 16 5 Z', '#c9a477') + line('M10 16 Q16 19 22 16', 0.9),
+  roastclam: () => both('M5 21 Q8 8 16 7 Q24 8 27 21 Q16 26 5 21 Z', '#d9b28a') + wash('M9 21 Q16 15 23 21 Z', '#e7895f') + line('M5 21 Q16 15 27 21', 1),
+  pinenut: () => [[10, 12], [18, 10], [14, 19], [22, 18], [9, 23], [19, 25]].map(([x, y]) => both(`M${x} ${y! - 3} Q${x! + 3} ${y} ${x} ${y! + 4} Q${x! - 3} ${y} ${x} ${y! - 3} Z`, '#d9b17a', 1)).join(''),
+  ...bowls(),
+  rot: () => both('M6 22 Q5 14 12 13 Q16 8 22 12 Q28 15 26 22 Q16 27 6 22 Z', '#7a7556') + dot(12, 18, 1.4, '#5d5a40') + dot(20, 17, 1.2, '#5d5a40') + line('M10 9 Q12 6 10 4 M20 8 Q22 5 20 3', 0.9),
 };
+
+/** Every dish is a bowl; what is in it tells them apart. */
+function bowls(): Record<'warmstew' | 'skewer' | 'custard' | 'jelly' | 'soup' | 'porridge' | 'hodge' | 'mush', () => string> {
+  const bowl = (fill: string, extra = ''): string =>
+    wash('M5 16 Q16 12 27 16 L27 17 Z', fill) + both('M4 16 H28 Q27 27 16 27 Q5 27 4 16 Z', '#e9e1cf') + both('M6 16 Q16 11 26 16 Z', fill, 1.1) + extra;
+  return {
+    warmstew: () => bowl('#c0703f', dot(12, 14, 1.8, '#e3b07a') + dot(19, 13.5, 1.6, '#7fa652') + line('M12 9 Q14 6 12 3 M19 9 Q21 6 19 3', 0.9)),
+    skewer: () => line('M5 27 L27 5', 1.6) + dot(11, 21, 3.2, '#b0603a') + dot(16, 16, 3, '#d9b17a') + dot(21, 11, 3.2, '#b0603a'),
+    custard: () => bowl('#f2d173', line('M11 14 Q16 12 21 14', 0.8)),
+    jelly: () => both('M8 26 L10 12 Q16 8 22 12 L24 26 Q16 29 8 26 Z', '#d6504f') + wash('M12 14 Q16 12 20 14 L19 18 Q16 16 13 18 Z', '#f08a7a') + line('M10 12 Q16 15 22 12', 0.9),
+    soup: () => bowl('#9cbf74', dot(13, 14, 1.3, '#5f8a3e') + dot(19, 14, 1.2, '#5f8a3e')),
+    porridge: () => bowl('#e6d3a8', dot(12, 14, 1.2, '#b98d55') + dot(17, 13.5, 1.2, '#b98d55') + dot(21, 14.2, 1.3, '#d65a4b')),
+    hodge: () => bowl('#b58c5a', dot(11, 14, 1.4, '#7fa652') + dot(16, 13.4, 1.4, '#d65a4b') + dot(21, 14, 1.4, '#f2d173')),
+    mush: () => bowl('#8f8a6e', line('M10 14 Q13 12 16 14 Q19 16 22 14', 0.9)),
+  };
+}
 
 /** The icon as SVG markup, 32×32 units, scaled by CSS. */
 export function iconSvg(item: ItemId): string {

@@ -1,13 +1,31 @@
-// Every item in M2, as data. Names are original (docs/mvp-plan.md §7): the cooking pot is the
+// Every item, as data (M2 materials and tools, M3 food and dishes). Names are original (docs/mvp-plan.md §7): the cooking pot is the
 // 咕嘟锅 and the first workbench is the 手作台. The page reads names from here; the sim never shows text.
 
 export type ItemId =
   | 'twig' | 'grass' | 'log' | 'stone' | 'flint' | 'berry' | 'pinecone' | 'rope' | 'board'
   | 'axe' | 'pickaxe' | 'torch' | 'spear' | 'armor' | 'strawhat' | 'scarf' | 'mat' | 'basket'
-  | 'campfire' | 'firepit' | 'bench' | 'pot' | 'chest' | 'fence' | 'hut';
+  | 'campfire' | 'firepit' | 'bench' | 'pot' | 'chest' | 'fence' | 'hut'
+  // M3: what you find, what the fire makes of it, what the 咕嘟锅 makes of four, and what spoils.
+  | 'greens' | 'egg' | 'clam' | 'roastberry' | 'roastegg' | 'roastclam' | 'pinenut'
+  | 'warmstew' | 'skewer' | 'custard' | 'jelly' | 'soup' | 'porridge' | 'hodge' | 'mush' | 'rot';
+
+/** What an ingredient brings to the 咕嘟锅. */
+export type FoodTag = 'meat' | 'fruit' | 'veg' | 'egg' | 'filler';
+
+export interface FoodDef {
+  hunger: number;
+  health: number;
+  mood: number;
+  /** Days from fresh to spoiled, in the bag. */
+  spoil: number;
+  /** Ingredients only: what it counts as in the pot. Dishes have none. */
+  tags?: Partial<Record<FoodTag, number>>;
+  /** What the campfire turns it into. */
+  roast?: ItemId;
+}
 
 /** What a placeable item turns into on the ground. */
-export type StructureKind = 'campfire' | 'firepit' | 'bench';
+export type StructureKind = 'campfire' | 'firepit' | 'bench' | 'pot';
 
 export interface ItemDef {
   id: ItemId;
@@ -24,6 +42,7 @@ export interface ItemDef {
   fuel?: number;
   /** Light radius while held (the torch). */
   light?: number;
+  food?: FoodDef;
   blurb: string;
 }
 
@@ -35,8 +54,8 @@ export const ITEMS: Record<ItemId, ItemDef> = {
   log: { id: 'log', name: '木头', stack: 20, fuel: 60, blurb: '用斧头砍树得来。' },
   stone: { id: 'stone', name: '石块', stack: 20, blurb: '用镐敲石堆得来。' },
   flint: { id: 'flint', name: '火石', stack: 20, blurb: '锋利的碎石，石堆旁就能捡。' },
-  berry: { id: 'berry', name: '浆果', stack: 20, blurb: '酸甜的小果子（吃东西在下一阶段）。' },
-  pinecone: { id: 'pinecone', name: '松果', stack: 20, fuel: 15, place: 'sapling', blurb: '种下去会长成树苗。' },
+  berry: { id: 'berry', name: '浆果', stack: 20, food: { hunger: 9, health: 0, mood: 0, spoil: 3, tags: { fruit: 1 }, roast: 'roastberry' }, blurb: '酸甜的小果子，能直接吃，烤过更顶饱。' },
+  pinecone: { id: 'pinecone', name: '松果', stack: 20, fuel: 15, place: 'sapling', blurb: '种下去会长成树苗；放在火上烤能剥出松子，下锅也能充数。' },
   rope: { id: 'rope', name: '绳子', stack: 20, blurb: '干草搓的绳子。' },
   board: { id: 'board', name: '木板', stack: 20, fuel: 45, blurb: '在手作台把木头刨平。' },
   axe: { id: 'axe', name: '斧头', stack: 1, durability: 40, equip: 'hand', tool: 'axe', blurb: '砍树。每砍一下耗 1 点耐久。' },
@@ -51,10 +70,26 @@ export const ITEMS: Record<ItemId, ItemDef> = {
   campfire: { id: 'campfire', name: '营火', stack: 5, place: 'campfire', blurb: '放在地上点着，加柴能烧更久。' },
   firepit: { id: 'firepit', name: '石砌火坑', stack: 5, place: 'firepit', blurb: '石块围的火坑，装得下更多柴。' },
   bench: { id: 'bench', name: '手作台', stack: 1, place: 'bench', blurb: '站在旁边能做更多东西。' },
-  pot: { id: 'pot', name: '咕嘟锅', stack: 1, blurb: '炖菜的锅（烹饪在下一阶段）。' },
+  pot: { id: 'pot', name: '咕嘟锅', stack: 1, place: 'pot', blurb: '自带炉膛的小锅，放四样食材，咕嘟一会儿就是一道菜。' },
   chest: { id: 'chest', name: '储物箱', stack: 1, blurb: '放东西（建造在后续阶段）。' },
   fence: { id: 'fence', name: '木栅栏', stack: 20, blurb: '围一圈（建造在后续阶段）。' },
   hut: { id: 'hut', name: '小屋', stack: 1, blurb: '能住的小屋（建造在后续阶段）。' },
+  greens: { id: 'greens', name: '野菜', stack: 20, food: { hunger: 6, health: 1, mood: -2, spoil: 2, tags: { veg: 1 } }, blurb: '拔干草时偶尔带出来的嫩叶，生吃有点苦。' },
+  egg: { id: 'egg', name: '鸟蛋', stack: 10, food: { hunger: 6, health: 0, mood: -8, spoil: 5, tags: { egg: 1 }, roast: 'roastegg' }, blurb: '阔叶树下捡树枝时偶尔捡到。生吃不太好。' },
+  clam: { id: 'clam', name: '蛤蜊', stack: 10, food: { hunger: 8, health: -3, mood: -10, spoil: 1, tags: { meat: 1 }, roast: 'roastclam' }, blurb: '每天清早被浪推上沙滩。生的别吃。' },
+  roastberry: { id: 'roastberry', name: '烤浆果', stack: 20, food: { hunger: 12, health: 1, mood: 2, spoil: 1.5, tags: { fruit: 1 } }, blurb: '烤得软软的，甜味更浓，但放不久。' },
+  roastegg: { id: 'roastegg', name: '烤鸟蛋', stack: 10, food: { hunger: 20, health: 3, mood: 3, spoil: 2, tags: { egg: 1 } }, blurb: '埋在灰里焐熟的蛋。' },
+  roastclam: { id: 'roastclam', name: '烤蛤蜊', stack: 10, food: { hunger: 25, health: 5, mood: 3, spoil: 1.5, tags: { meat: 1 } }, blurb: '壳一张开就熟了。' },
+  pinenut: { id: 'pinenut', name: '烤松子', stack: 20, food: { hunger: 8, health: 0, mood: 1, spoil: 10, tags: { filler: 1 } }, blurb: '香香的，放得很久。' },
+  warmstew: { id: 'warmstew', name: '暖心炖', stack: 5, food: { hunger: 75, health: 40, mood: 25, spoil: 6 }, blurb: '两份肉一份菜慢慢炖，喝完整个人都暖了。' },
+  skewer: { id: 'skewer', name: '烤串串', stack: 5, food: { hunger: 60, health: 20, mood: 15, spoil: 4 }, blurb: '肉和松子串在一起，咬一口很满足。' },
+  custard: { id: 'custard', name: '蛋蛋羹', stack: 5, food: { hunger: 50, health: 20, mood: 12, spoil: 4 }, blurb: '滑溜溜的蛋羹。' },
+  jelly: { id: 'jelly', name: '果果冻', stack: 5, food: { hunger: 40, health: 5, mood: 20, spoil: 6 }, blurb: '三份果子熬成的冻，甜到心里。' },
+  soup: { id: 'soup', name: '菜菜汤', stack: 5, food: { hunger: 35, health: 25, mood: 10, spoil: 5 }, blurb: '清清淡淡，补身子。' },
+  porridge: { id: 'porridge', name: '松仁粥', stack: 5, food: { hunger: 45, health: 10, mood: 10, spoil: 8 }, blurb: '松子熬的粥，加一点果子。' },
+  hodge: { id: 'hodge', name: '大杂烩', stack: 5, food: { hunger: 50, health: 15, mood: 5, spoil: 5 }, blurb: '什么都放一点，味道也还行。' },
+  mush: { id: 'mush', name: '糊糊', stack: 5, food: { hunger: 15, health: 0, mood: -15, spoil: 10 }, blurb: '配不成菜的时候就会煮出这个。能吃，但不开心。' },
+  rot: { id: 'rot', name: '坏掉的食物', stack: 40, fuel: 10, blurb: '放太久坏了。不能吃，丢进火里还能烧一会儿。' },
 };
 
 export const ITEM_IDS = Object.keys(ITEMS) as ItemId[];

@@ -660,3 +660,91 @@ export function mergeProps(meshes: readonly MeshData[]): MeshData {
 }
 
 export const propSway = (height: number): number => clamp01(height / 3);
+
+/** The 咕嘟锅's state as drawn: cold, bubbling over its little firebox, or a dish waiting. */
+export type PotState = 'idle' | 'cooking' | 'ready';
+
+/**
+ * The 咕嘟锅: a round clay pot with a lid, sitting in a squat ring of stones that is its own
+ * firebox. Cooking shows embers between the stones; a ready dish lifts the lid aside.
+ */
+export function potMesh(x: number, z: number, groundY: number, state: PotState = 'idle'): MeshData {
+  const b = new MeshBuilder({ ink: 'pot' });
+  b.at(translation(x, groundY, z), () => {
+    b.setSway(0);
+    const ring = 9;
+    for (let i = 0; i < ring; i++) {
+      const a = (i / ring) * Math.PI * 2 + 0.3;
+      const r = 0.3 + (i % 2) * 0.015;
+      const size = 0.1 + unit(i, 47) * 0.025;
+      boulder(b, Math.cos(a) * r, 0.06, Math.sin(a) * r, size * 1.05, size * 1.1, size, hash(i, 'potstone'), {
+        stone: i % 2 ? '#a29c8f' : '#8e897f',
+        moss: 0,
+        cracks: 0,
+        ink: 'pot-stones',
+        rings: 8,
+        segments: 10,
+      });
+    }
+    if (state === 'cooking') {
+      blob(b, 0, 0.05, 0, 0.17, 0.05, 0.17, { color: '#ff8a3a', pattern: PATTERN.fire, ink: 'pot-embers', segments: 10 });
+    } else {
+      blob(b, 0, 0.03, 0, 0.17, 0.035, 0.17, { color: '#4a3f38', pattern: PATTERN.dirt, ink: 'pot-ash', segments: 10 });
+    }
+    // The pot: a fat clay belly, a short neck and a rolled lip.
+    b.setColor('#b86d4b').setPattern(PATTERN.plaster).setInk('pot-belly');
+    b.lathe([[0.08, 0.12], [0.2, 0.17], [0.27, 0.28], [0.27, 0.38], [0.22, 0.48], [0.19, 0.52], [0.205, 0.55], [0.2, 0.57]], { segments: 18, smooth: true, capBottom: true });
+    b.setColor('#9a5639').setPattern(PATTERN.stripes).setInk('pot-band');
+    b.lathe([[0.276, 0.31], [0.28, 0.335], [0.276, 0.36]], { segments: 18, smooth: true });
+    // The lid: on the pot while it bubbles, set aside (leaning on the stones) when the dish is ready.
+    const lid = (): void => {
+      b.setColor('#a96446').setPattern(PATTERN.plaster).setInk('pot-lid');
+      b.lathe([[0.21, 0], [0.18, 0.04], [0.09, 0.07], [0.035, 0.075]], { segments: 16, smooth: true, capBottom: true });
+      b.setColor('#7d4a33').setPattern(PATTERN.none).setInk('pot-knob');
+      b.lathe([[0.035, 0.07], [0.045, 0.1], [0.03, 0.12], [0, 0.125]], { segments: 10, smooth: true });
+    };
+    if (state === 'ready') {
+      b.at(translation(0.36, 0.14, 0.12), () => {
+        b.rotateZ(1.15);
+        lid();
+      });
+      // A warm dish showing in the mouth of the pot.
+      blob(b, 0, 0.53, 0, 0.17, 0.035, 0.17, { color: '#e0a560', pattern: PATTERN.none, ink: 'pot-dish', segments: 14 });
+    } else {
+      b.at(translation(0, 0.56, 0), lid);
+    }
+  });
+  return b.build();
+}
+
+/** A clam the tide left: two small ribbed shells, cream and pink, half sunk in the sand. */
+export function clamMesh(x: number, z: number, groundY: number, id = 0): MeshData {
+  const b = new MeshBuilder({ ink: 'clam' });
+  b.at(translation(x, groundY, z), () => {
+    b.setSway(0);
+    b.rotateY(unit(id, 5) * Math.PI * 2);
+    const shell = (dx: number, dz: number, s: number, color: string): void => {
+      b.setColor(color).setPattern(PATTERN.stripes).setInk('clam-shell');
+      b.at(translation(dx, 0.01, dz), () => {
+        b.scale(s * 1.15, s * 0.55, s);
+        b.lathe([[0.001, 0], [0.5, 0.08], [0.86, 0.35], [1, 0.62], [0.8, 0.9], [0, 1]], { segments: 12, smooth: true, capBottom: true });
+      });
+    };
+    shell(0, 0, 0.095, '#efdcc6');
+    shell(0.11, 0.07, 0.07, '#e8c4b8');
+  });
+  return b.build();
+}
+
+/** Things dropped in the mist: a little cloth bundle tied at the top. */
+export function dropMesh(x: number, z: number, groundY: number): MeshData {
+  const b = new MeshBuilder({ ink: 'drop' });
+  b.at(translation(x, groundY, z), () => {
+    b.setSway(0);
+    blob(b, 0, 0.13, 0, 0.18, 0.14, 0.16, { color: '#8ea2b8', pattern: PATTERN.cloth, ink: 'drop-cloth', segments: 12 });
+    blob(b, 0, 0.29, 0, 0.06, 0.05, 0.06, { color: '#7c90a6', pattern: PATTERN.cloth, ink: 'drop-knot', segments: 10 });
+    blob(b, 0.05, 0.33, 0.02, 0.05, 0.025, 0.03, { color: '#9cb0c4', pattern: PATTERN.cloth, ink: 'drop-knot', segments: 8 });
+    blob(b, -0.05, 0.33, -0.01, 0.045, 0.025, 0.03, { color: '#9cb0c4', pattern: PATTERN.cloth, ink: 'drop-knot', segments: 8 });
+  });
+  return b.build();
+}

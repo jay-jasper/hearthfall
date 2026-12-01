@@ -8,7 +8,7 @@ import { hash } from '@/core/rand';
 import { meshBounds, parseColor, type MeshData } from '@/gen/mesh';
 import { heroMatrices, heroParts, type HeroPose } from '@/island/hero';
 import type { Mat4 } from '@/core/mat4';
-import { benchMesh, berryBushMesh, broadleafMesh, firepitMesh, hearthMesh, heldToolMesh, pineMesh, rockMesh, saplingMesh, stumpMesh, type HeldTool } from '@/island/props';
+import { benchMesh, berryBushMesh, broadleafMesh, clamMesh, dropMesh, firepitMesh, hearthMesh, heldToolMesh, pineMesh, potMesh, rockMesh, saplingMesh, stumpMesh, type HeldTool, type PotState } from '@/island/props';
 import { compose, scaling, translation } from '@/core/mat4';
 import { chunkMesh, islandHeights, lookout, renderHeightAt, treeSites, tuftMesh } from '@/island/terrain';
 import { CLEAR, SUMMER } from '@/life/season';
@@ -52,7 +52,7 @@ export interface IslandStats {
 
 export interface IslandProp {
   id: number;
-  kind: 'tree' | 'rock' | 'grass' | 'berry' | 'campfire' | 'firepit' | 'bench' | 'stump';
+  kind: 'tree' | 'rock' | 'grass' | 'berry' | 'campfire' | 'firepit' | 'bench' | 'stump' | 'pot' | 'clam' | 'drop';
   x: number;
   z: number;
   species?: 'broadleaf' | 'pine';
@@ -62,6 +62,8 @@ export interface IslandProp {
   picked?: boolean;
   /** Campfires: burning (false shows charred logs). Unset counts as lit. */
   lit?: boolean;
+  /** 咕嘟锅: cold, cooking or a dish ready. */
+  pot?: PotState;
 }
 
 /** The fire whose light and flame the view draws (one at a time: the one nearest 小灯). */
@@ -78,7 +80,7 @@ export interface IslandFire {
 
 /** A placement preview: drawn as a hollow ink shell, tinted red where it cannot go. */
 export interface IslandGhost {
-  kind: 'campfire' | 'firepit' | 'bench' | 'sapling';
+  kind: 'campfire' | 'firepit' | 'bench' | 'pot' | 'sapling';
   x: number;
   z: number;
   ok: boolean;
@@ -506,6 +508,12 @@ export function createIslandView(canvas: HTMLCanvasElement, opts: IslandOptions 
         return tuftMesh(seed, heights, dims, prop.x, prop.z, prop.picked);
       case 'rock':
         return rockMesh(prop.x, prop.z, gy);
+      case 'pot':
+        return potMesh(prop.x, prop.z, gy, prop.pot ?? 'idle');
+      case 'clam':
+        return clamMesh(prop.x, prop.z, gy, prop.id);
+      case 'drop':
+        return dropMesh(prop.x, prop.z, gy);
     }
   };
   const fades = (prop: IslandProp): boolean => prop.kind === 'tree' ? prop.stage !== 'sapling' : prop.kind === 'rock' || prop.kind === 'berry' || prop.kind === 'bench';
@@ -596,14 +604,15 @@ export function createIslandView(canvas: HTMLCanvasElement, opts: IslandOptions 
   let held: HeldTool | null = null;
   // Placement previews, built once at the origin and moved by their slot.
   const ghostSlots = new Map<IslandGhost['kind'], number>();
-  for (const kind of ['campfire', 'firepit', 'bench', 'sapling'] as const) {
+  for (const kind of ['campfire', 'firepit', 'bench', 'pot', 'sapling'] as const) {
     const slot = slots.alloc(true);
     ghostSlots.set(kind, slot);
     slots.setVisible(slot, false);
     const mesh = kind === 'campfire' ? hearthMesh(0, 0, 0, true)
       : kind === 'firepit' ? firepitMesh(0, 0, 0, true)
         : kind === 'bench' ? benchMesh(0, 0, 0, 0.3)
-          : saplingMesh(0, 0, 0, true, 1);
+          : kind === 'pot' ? potMesh(0, 0, 0)
+            : saplingMesh(0, 0, 0, true, 1);
     heroPool.pool.put(`ghost-${kind}`, 1, mesh, slot);
   }
   world.add(heroPool.mesh);

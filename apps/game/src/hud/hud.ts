@@ -115,7 +115,7 @@ export function createHud(root: HTMLElement, send: (c: Command) => void, onUse: 
       RECIPES.filter((r) => r.station === station)
         .map((r) => {
           const block = craftBlock(game, r.id);
-          const why = block === 'later' ? `${r.later === 'M3' ? '烹饪' : '建造'}阶段开放` : block === 'needBench' ? '靠近手作台' : block === 'missing' ? '材料不够' : '';
+          const why = block === 'later' ? '建造阶段开放' : block === 'needBench' ? '靠近手作台' : block === 'missing' ? '材料不够' : '';
           return `<li class="${block ? 'off' : 'on'}">
             <div class="out">${iconSvg(r.output)}<b>${ITEMS[r.output].name}${r.count > 1 ? ` ×${r.count}` : ''}</b><small>${ITEMS[r.output].blurb}</small></div>
             <div class="ins">${r.inputs.map(([item, n]) => need(game, item, n)).join('')}</div>

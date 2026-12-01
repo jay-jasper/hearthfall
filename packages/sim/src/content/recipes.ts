@@ -1,4 +1,4 @@
-// The M2 recipe table: about twenty, two tiers. "hand" can be made anywhere; "bench" needs a
+// The recipe table (M2; the 咕嘟锅 opens in M3): about twenty, two tiers. "hand" can be made anywhere; "bench" needs a
 // 手作台 within BENCH_REACH. Recipes marked `later` are listed (so the panel shows what is
 // coming) but cannot be made until their milestone gives them a use.
 
@@ -11,7 +11,7 @@ export interface Recipe {
   inputs: readonly (readonly [ItemId, number])[];
   station: 'hand' | 'bench';
   /** The milestone that unlocks it. Unset means it can be made now. */
-  later?: 'M3' | 'M5';
+  later?: 'M5';
 }
 
 export const BENCH_REACH = 3;
@@ -31,7 +31,7 @@ export const RECIPES: readonly Recipe[] = [
   { id: 'scarf', output: 'scarf', count: 1, inputs: [['rope', 3], ['grass', 4]], station: 'bench' },
   { id: 'mat', output: 'mat', count: 1, inputs: [['grass', 6], ['rope', 1]], station: 'bench' },
   { id: 'basket', output: 'basket', count: 1, inputs: [['grass', 4], ['twig', 4], ['rope', 1]], station: 'bench' },
-  { id: 'pot', output: 'pot', count: 1, inputs: [['stone', 3], ['board', 2], ['twig', 6]], station: 'bench', later: 'M3' },
+  { id: 'pot', output: 'pot', count: 1, inputs: [['stone', 3], ['board', 2], ['twig', 6]], station: 'bench' },
   { id: 'chest', output: 'chest', count: 1, inputs: [['board', 3]], station: 'bench', later: 'M5' },
   { id: 'fence', output: 'fence', count: 2, inputs: [['twig', 3], ['rope', 1]], station: 'bench', later: 'M5' },
   { id: 'hut', output: 'hut', count: 1, inputs: [['board', 8], ['stone', 6], ['rope', 4]], station: 'bench', later: 'M5' },

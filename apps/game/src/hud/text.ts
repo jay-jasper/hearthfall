@@ -17,6 +17,18 @@ export const NOTE: Record<Note, string> = {
   fireFull: '柴已经加满了',
   basketFull: '背篓里还有东西，先腾出来',
   bench: '站在手作台旁边，按 C 打开合成',
+  pot: '咕嘟锅：选四样食材下锅',
+  potBusy: '锅里还在咕嘟，等一会儿',
+  noFire: '要靠近一堆烧着的火',
+  notFood: '这个不能吃',
+  notRoastable: '这个不能烤',
+  needFour: '要放满四样食材',
+  notIngredient: '这个不能下锅',
+  mistWarn: '夜雾围上来了……快回到火光里',
+  mistPushed: '夜雾把小灯送回了火边，掉了些东西在原地',
+  ghost: '小灯正飘回火边……',
+  over: '这一局结束了',
+  stale: '有点不新鲜了',
 };
 
 export const VERB: Record<Verb, string> = {
@@ -26,6 +38,9 @@ export const VERB: Record<Verb, string> = {
   gather: '捡',
   fuel: '添柴',
   place: '放下',
+  roast: '烤',
+  cook: '下锅',
+  collect: '盛出',
 };
 
 export const NAME: Record<PropKind, string> = {
@@ -37,6 +52,9 @@ export const NAME: Record<PropKind, string> = {
   campfire: '营火',
   firepit: '石砌火坑',
   bench: '手作台',
+  pot: '咕嘟锅',
+  clam: '蛤蜊',
+  drop: '掉落的包袱',
 };
 
 /** What a verb on a prop gets you, for the hover hint. */
@@ -48,6 +66,9 @@ export function actionHint(kind: PropKind, verb: Verb, stage?: string): string {
   if (kind === 'grass') return '拔干草';
   if (kind === 'berry') return '摘浆果';
   if (verb === 'fuel') return '添柴';
+  if (kind === 'clam') return '捡蛤蜊';
+  if (kind === 'drop') return '捡回包袱';
+  if (verb === 'collect') return '盛出做好的菜';
   return VERB[verb];
 }
 

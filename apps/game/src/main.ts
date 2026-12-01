@@ -1,7 +1,7 @@
 import {
   DAY_SECONDS,
   ITEMS,
-  SWING,
+  swingTime,
   addItem,
   canPlace,
   clockFace,
@@ -25,8 +25,9 @@ import {
   type Note,
   type PickHit,
   type Prop,
+  type Verb,
 } from '@hearthfall/sim';
-import { CELL_H, DRAG_THRESHOLD_PX, createIslandView, type HeldTool, type IslandCameraSettings, type IslandProp } from '@hearthfall/style';
+import { CELL_H, DRAG_THRESHOLD_PX, createIslandView, type HeldTool, type HeroAct, type IslandCameraSettings, type IslandProp } from '@hearthfall/style';
 import { createHud } from './hud/hud';
 import { HELP, NAME, NOTE, actionHint } from './hud/text';
 
@@ -49,6 +50,9 @@ declare global {
     };
   }
 }
+
+/** The pose each verb borrows: roasting holds food out like feeding a fire, cooking like placing. */
+const HERO_ACT: Record<Verb, HeroAct> = { chop: 'chop', mine: 'mine', pick: 'pick', gather: 'gather', fuel: 'fuel', place: 'place', roast: 'fuel', cook: 'place', collect: 'pick' };
 
 const PART: Record<DayPart, string> = { day: '白天', dusk: '黄昏', night: '夜晚', dawn: '黎明' };
 const ORDER: DayPart[] = ['day', 'dusk', 'night', 'dawn'];
@@ -73,6 +77,7 @@ const toIsland = (prop: Prop): IslandProp => ({
   ...(prop.stage ? { stage: prop.stage } : {}),
   ...(prop.picked ? { picked: true } : {}),
   ...(prop.kind === 'campfire' || prop.kind === 'firepit' ? { lit: (prop.fuel ?? 0) > 0 } : {}),
+  ...(prop.kind === 'pot' ? { pot: prop.dish ? (prop.next !== undefined ? 'cooking' : 'ready') : 'idle' } as const : {}),
 });
 
 const view = createIslandView(canvas, {
@@ -339,8 +344,8 @@ const frame = (now: number): void => {
     yaw: world.player.yaw,
     phase: moving ? gait : now / 1000 * 2,
     moving,
-    act: working ? working.verb : null,
-    actT: working ? working.t / SWING[working.verb] : 0,
+    act: working ? HERO_ACT[working.verb] : null,
+    actT: working ? working.t / swingTime(game, working.verb) : 0,
   });
   const hand = game.inv.hand?.item;
   view.setHeld(hand === 'axe' || hand === 'pickaxe' || hand === 'torch' ? (hand as HeldTool) : null);

@@ -1,10 +1,28 @@
 // M2 play: gathering and regrowth, the bag, crafting, tools that wear out, and campfires you
-// place and feed. Commands in, events out; the page only draws the state and the events.
+// place and feed. M3 adds hunger, health and mood, food that spoils, roasting and the 咕嘟锅,
+// the night mist, and the ghost. Commands in, events out; the page only draws state and events.
 // Deterministic: no wall clock, no Math.random; all chance comes from hash().
 
 import { hash } from '@hearthfall/style/rand';
 import { ITEMS, type ItemId, type StructureKind } from '../content/items';
 import { BENCH_REACH, recipeById } from '../content/recipes';
+import { COOK_SECONDS, POT_SLOTS, cook, isIngredient } from '../content/food';
+import {
+  GHOST,
+  LOW_MOOD,
+  LOW_MOOD_SLOW,
+  MIST,
+  RATES,
+  START,
+  TIDE,
+  VITALS,
+  clamp,
+  eatEffect,
+  inLight,
+  spoilPerTick,
+  type GameOptions,
+  type Vitals,
+} from './survive';
 import {
   addItem,
   bagSize,
@@ -18,17 +36,20 @@ import {
   type Inventory,
 } from '../inventory/inventory';
 import type { WorldDir } from '../player/intent';
-import { PLAYER_RADIUS, WALK_SPEED, moveBy, standable } from '../player/move';
+import { PLAYER_RADIUS, WALK_SPEED, hitsProp, moveBy, standable } from '../player/move';
 import { TICK } from '../tick';
-import { DAY_SECONDS } from '../time';
+import { DAY_SECONDS, partOf } from '../time';
 import { createWorld, columnAt } from '../world/gen';
 import { worldHash } from '../world/hash';
-import type { Prop, World } from '../world/types';
+import { BIOME, type LootStack, type Prop, type World } from '../world/types';
 
-export type Verb = 'chop' | 'mine' | 'pick' | 'gather' | 'fuel' | 'place';
+export type Verb = 'chop' | 'mine' | 'pick' | 'gather' | 'fuel' | 'place' | 'roast' | 'cook' | 'collect';
 export type Note =
   | 'needAxe' | 'needPickaxe' | 'bagFull' | 'tooYoung' | 'nothingLeft' | 'cantPlace' | 'needBench'
-  | 'missing' | 'later' | 'blocked' | 'noFuel' | 'fireFull' | 'basketFull' | 'bench';
+  | 'missing' | 'later' | 'blocked' | 'noFuel' | 'fireFull' | 'basketFull' | 'bench'
+  // M3
+  | 'pot' | 'potBusy' | 'noFire' | 'notFood' | 'notRoastable' | 'needFour' | 'notIngredient'
+  | 'mistWarn' | 'mistPushed' | 'ghost' | 'over' | 'stale';
 
 export type GameEvent =
   | { type: 'gain'; item: ItemId; count: number }
@@ -39,7 +60,14 @@ export type GameEvent =
   | { type: 'removed'; id: number }
   | { type: 'broke'; item: ItemId }
   | { type: 'crafted'; recipe: string; item: ItemId; count: number }
-  | { type: 'note'; note: Note };
+  | { type: 'note'; note: Note }
+  | { type: 'ate'; item: ItemId; effect: Vitals }
+  | { type: 'roasted'; from: ItemId; to: ItemId }
+  | { type: 'cooking'; id: number; dish: ItemId }
+  | { type: 'spoiled'; item: ItemId; count: number }
+  | { type: 'mist'; stage: 'warn' | 'pushed' | 'clear' }
+  | { type: 'died'; permanent: boolean }
+  | { type: 'revived' };
 
 export type Command =
   | { type: 'interact'; id: number }
@@ -48,7 +76,10 @@ export type Command =
   | { type: 'equip'; slot: number }
   | { type: 'unequip'; where: 'hand' | 'body' }
   | { type: 'moveSlot'; from: number; to: number }
-  | { type: 'cancel' };
+  | { type: 'cancel' }
+  | { type: 'eat'; slot: number }
+  | { type: 'roast'; id: number; item: ItemId }
+  | { type: 'cook'; id: number; items: readonly ItemId[] };
 
 export interface Action {
   verb: Verb;
@@ -58,6 +89,9 @@ export interface Action {
   x?: number;
   z?: number;
   slot?: number;
+  /** Roasting: the food going on the fire. Cooking: the four going in the pot. */
+  item?: ItemId;
+  items?: readonly ItemId[];
   /** Seconds into the current swing. */
   t: number;
   /** Seconds of walking without getting closer. */
@@ -71,6 +105,18 @@ export interface Game {
   action: Action | null;
   nextId: number;
   season: 'warm' | 'frost';
+  // ---- M3 ----
+  vitals: Vitals;
+  /** Seconds spent in the dark at night (the mist), and seconds of grace after being carried back. */
+  mist: number;
+  grace: number;
+  /** While a ghost: where she floats to, and for how long she has. */
+  ghost: { x: number; z: number; t: number } | null;
+  /** Permadeath and health at zero: nothing more happens. */
+  over: boolean;
+  options: GameOptions;
+  spawn: { x: number; z: number };
+  deaths: number;
 }
 
 export interface GameInput {
@@ -80,7 +126,13 @@ export interface GameInput {
 
 /** Gap between the player's body and the thing being worked. */
 export const REACH = 0.55;
-export const SWING: Record<Verb, number> = { chop: 0.6, mine: 0.7, pick: 0.5, gather: 0.5, fuel: 0.35, place: 0.4 };
+export const SWING: Record<Verb, number> = { chop: 0.6, mine: 0.7, pick: 0.5, gather: 0.5, fuel: 0.35, place: 0.4, roast: 1.2, cook: 0.8, collect: 0.5 };
+const SLOWED: ReadonlySet<Verb> = new Set(['chop', 'mine', 'pick', 'gather']);
+
+/** Seconds per swing now: low mood makes gathering slower. */
+export function swingTime(game: Game, verb: Verb): number {
+  return SWING[verb] * (SLOWED.has(verb) && game.vitals.mood < LOW_MOOD ? LOW_MOOD_SLOW : 1);
+}
 export const HITS = { big: 5, small: 3, rock: 5 } as const;
 /** Days, all on the sim clock. */
 export const TIMES = { sapling: 1, small: 3, grass: 1, berry: 2, twigs: 1, loose: 1, stump: 2 } as const;
@@ -89,16 +141,31 @@ export const FIRE = {
   firepit: { max: 360, start: 150 },
 } as const;
 /** Footprint of what can be placed. */
-export const PLACE_RADIUS: Record<StructureKind | 'sapling', number> = { campfire: 0.5, firepit: 0.55, bench: 0.45, sapling: 0.15 };
+export const PLACE_RADIUS: Record<StructureKind | 'sapling', number> = { campfire: 0.5, firepit: 0.55, bench: 0.45, pot: 0.45, sapling: 0.15 };
 const TREE_RADIUS = 0.38;
 const LOOSE: readonly ItemId[] = ['flint', 'stone', 'flint'];
-const FUEL_ORDER: readonly ItemId[] = ['log', 'board', 'twig', 'pinecone', 'grass'];
+const FUEL_ORDER: readonly ItemId[] = ['log', 'board', 'twig', 'pinecone', 'grass', 'rot'];
 const STUCK_LIMIT = 3;
 
-export function createGame(seed: number, size?: number): Game {
+export function createGame(seed: number, size?: number, options: Partial<GameOptions> = {}): Game {
   const world = createWorld(seed, size);
   const nextId = world.props.reduce((m, p) => Math.max(m, p.id), 0) + 1;
-  return { world, inv: createInventory(), action: null, nextId, season: 'warm' };
+  const game: Game = {
+    world,
+    inv: createInventory(),
+    action: null,
+    nextId,
+    season: 'warm',
+    vitals: { ...START },
+    mist: 0,
+    grace: 0,
+    ghost: null,
+    over: false,
+    options: { hardcore: options.hardcore ?? false, permadeath: options.permadeath ?? false },
+    spawn: { x: world.player.x, z: world.player.z },
+    deaths: 0,
+  };
+  return game;
 }
 
 export function propById(game: Game, id: number): Prop | undefined {
@@ -141,6 +208,12 @@ export function verbFor(game: Game, prop: Prop): Verb | Note {
       return 'fuel';
     case 'bench':
       return 'bench';
+    case 'pot':
+      if (prop.dish) return prop.next === undefined ? 'collect' : 'potBusy';
+      return 'pot';
+    case 'clam':
+    case 'drop':
+      return 'pick';
   }
 }
 
@@ -151,11 +224,23 @@ export function yieldOf(game: Game, prop: Prop, verb: Verb): [ItemId, number][] 
     return [['log', 2], ['pinecone', 1 + (hash(game.world.seed, prop.id, 'cone') % 3 === 0 ? 1 : 0)]];
   }
   if (verb === 'mine') return [['stone', 3], ['flint', 1]];
+  const day = Math.floor(game.world.time / DAY_SECONDS);
   if (verb === 'gather') {
-    if (prop.kind === 'tree') return [['twig', 2]];
+    if (prop.kind === 'tree') {
+      // A nest in the broadleaf now and then.
+      const egg = prop.species === 'broadleaf' && hash(game.world.seed, prop.id, day, 'egg') % 3 === 0;
+      return egg ? [['twig', 2], ['egg', 1]] : [['twig', 2]];
+    }
     return [[LOOSE[3 - (prop.loose ?? 3)] ?? 'flint', 1]];
   }
-  if (verb === 'pick') return prop.kind === 'berry' ? [['berry', 3]] : [['grass', 2]];
+  if (verb === 'pick') {
+    if (prop.kind === 'berry') return [['berry', 3]];
+    if (prop.kind === 'clam') return [['clam', 1]];
+    if (prop.kind === 'drop') return (prop.loot ?? []).map((s) => [s.item, s.count]);
+    const greens = hash(game.world.seed, prop.id, day, 'greens') % 3 === 0;
+    return greens ? [['grass', 2], ['greens', 1]] : [['grass', 2]];
+  }
+  if (verb === 'collect' && prop.dish) return [[prop.dish, 1]];
   return [];
 }
 
@@ -228,7 +313,13 @@ export function lights(game: Game): Light[] {
 /** Runs `ticks` logic ticks. Commands apply first (crafting works even on a frame with no tick). */
 export function stepGame(game: Game, input: GameInput, ticks = 1): GameEvent[] {
   const events: GameEvent[] = [];
-  for (const command of input.commands ?? []) apply(game, command, events);
+  for (const command of input.commands ?? []) {
+    if (game.over || game.ghost) {
+      events.push({ type: 'note', note: game.over ? 'over' : 'ghost' });
+      continue;
+    }
+    apply(game, command, events);
+  }
   for (let i = 0; i < ticks; i++) tick(game, input.dir, events);
   return events;
 }
@@ -277,11 +368,43 @@ function apply(game: Game, c: Command, events: GameEvent[]): void {
       game.action = { verb: 'place', target: -1, x: c.x, z: c.z, slot: c.slot, t: 0, stuck: 0, lastGap: Infinity };
       return;
     }
+    case 'eat':
+      eat(game, c.slot, events);
+      return;
+    case 'roast': {
+      const prop = propById(game, c.id);
+      const food = ITEMS[c.item].food;
+      if (!prop || (prop.kind !== 'campfire' && prop.kind !== 'firepit') || (prop.fuel ?? 0) <= 0) {
+        events.push({ type: 'note', note: 'noFire' });
+        return;
+      }
+      if (c.item !== 'pinecone' && !food?.roast) {
+        events.push({ type: 'note', note: 'notRoastable' });
+        return;
+      }
+      if (countOf(inv, c.item) <= 0) {
+        events.push({ type: 'note', note: 'missing' });
+        return;
+      }
+      game.action = { verb: 'roast', target: prop.id, item: c.item, t: 0, stuck: 0, lastGap: Infinity };
+      return;
+    }
+    case 'cook': {
+      const prop = propById(game, c.id);
+      if (!prop || prop.kind !== 'pot') return;
+      const block = cookBlock(game, prop, c.items);
+      if (block) {
+        events.push({ type: 'note', note: block });
+        return;
+      }
+      game.action = { verb: 'cook', target: prop.id, items: [...c.items], t: 0, stuck: 0, lastGap: Infinity };
+      return;
+    }
     case 'interact': {
       const prop = propById(game, c.id);
       if (!prop) return;
       const verb = verbFor(game, prop);
-      if (verb === 'chop' || verb === 'mine' || verb === 'pick' || verb === 'gather') {
+      if (verb === 'chop' || verb === 'mine' || verb === 'pick' || verb === 'gather' || verb === 'collect') {
         if (!fits(inv, yieldOf(game, prop, verb))) {
           events.push({ type: 'note', note: 'bagFull' });
           return;
@@ -315,8 +438,19 @@ function ready(game: Game, tool: 'axe' | 'pickaxe'): boolean {
 
 function tick(game: Game, dir: WorldDir | null, events: GameEvent[]): void {
   const world = game.world;
+  // The first tide comes with the first tick, so a fresh world keeps its generation hash.
+  if (world.time === 0) tide(game, 0);
+  const day = Math.floor(world.time / DAY_SECONDS);
   world.time += TICK;
-  if (dir) {
+  if (Math.floor(world.time / DAY_SECONDS) > day) tide(game, day + 1);
+  if (game.over) {
+    grow(game, events);
+    burn(game, events);
+    return;
+  }
+  if (game.ghost) {
+    float(game, events);
+  } else if (dir) {
     game.action = null;
     moveBy(world, dir.x * WALK_SPEED * TICK, 0);
     moveBy(world, 0, dir.z * WALK_SPEED * TICK);
@@ -326,6 +460,11 @@ function tick(game: Game, dir: WorldDir | null, events: GameEvent[]): void {
   }
   grow(game, events);
   burn(game, events);
+  spoil(game, events);
+  if (!game.ghost) {
+    live(game, events);
+    mist(game, events);
+  }
 }
 
 function work(game: Game, action: Action, events: GameEvent[]): void {
@@ -380,7 +519,7 @@ function work(game: Game, action: Action, events: GameEvent[]): void {
   }
   p.yaw = Math.atan2(dx / len, dz / len);
   action.t += TICK;
-  if (action.t + 1e-9 < SWING[action.verb]) return;
+  if (action.t + 1e-9 < swingTime(game, action.verb)) return;
   action.t = 0;
   if (action.verb === 'place') place(game, action, events);
   else swing(game, action, prop!, events);
@@ -391,6 +530,16 @@ function swing(game: Game, action: Action, prop: Prop, events: GameEvent[]): voi
   const verb = action.verb;
   if (verb === 'fuel') {
     feed(game, prop, events);
+    game.action = null;
+    return;
+  }
+  if (verb === 'roast') {
+    roast(game, prop, action.item!, events);
+    game.action = null;
+    return;
+  }
+  if (verb === 'cook') {
+    startCooking(game, prop, action.items ?? [], events);
     game.action = null;
     return;
   }
@@ -423,11 +572,30 @@ function swing(game: Game, action: Action, prop: Prop, events: GameEvent[]): voi
     game.action = null;
     return;
   }
-  for (const [item, n] of items) {
-    addItem(inv, item, n);
-    events.push({ type: 'gain', item, count: n });
+  if (prop.kind === 'drop') {
+    for (const s of prop.loot ?? []) {
+      addItem(inv, s.item, s.count, s.durability, s.fresh);
+      events.push({ type: 'gain', item: s.item, count: s.count });
+    }
+  } else {
+    for (const [item, n] of items) {
+      addItem(inv, item, n);
+      events.push({ type: 'gain', item, count: n });
+    }
   }
   const t = game.world.time;
+  if (verb === 'collect') {
+    delete prop.dish;
+    events.push({ type: 'changed', id: prop.id });
+    game.action = null;
+    return;
+  }
+  if (prop.kind === 'clam' || prop.kind === 'drop') {
+    remove(game, prop.id);
+    events.push({ type: 'removed', id: prop.id });
+    game.action = null;
+    return;
+  }
   if (verb === 'chop') {
     prop.kind = 'stump';
     prop.radius = 0.28;
@@ -484,7 +652,7 @@ function place(game: Game, action: Action, events: GameEvent[]): void {
   const prop: Prop =
     kind === 'sapling'
       ? { id, kind: 'tree', stage: 'sapling', x: action.x!, z: action.z!, radius: 0, next: t + TIMES.sapling * DAY_SECONDS, species: hash(game.world.seed, id, 'species') % 3 === 0 ? 'broadleaf' : 'pine' }
-      : { id, kind, x: action.x!, z: action.z!, radius: PLACE_RADIUS[kind] * 0.9, ...(kind === 'bench' ? {} : { fuel: FIRE[kind].start }) };
+      : { id, kind, x: action.x!, z: action.z!, radius: PLACE_RADIUS[kind] * 0.9, ...(kind === 'bench' || kind === 'pot' ? {} : { fuel: FIRE[kind].start }) };
   if (item === 'pinecone') prop.species = 'pine';
   game.world.props.push(prop);
   events.push({ type: 'spend', item, count: 1 }, { type: 'added', id });
@@ -543,6 +711,9 @@ function grow(game: Game, events: GameEvent[]): void {
       case 'stump':
         gone.push(prop.id);
         continue;
+      case 'pot':
+        delete prop.next; // the dish is ready
+        break;
       default:
         delete prop.next;
     }
@@ -579,12 +750,269 @@ export function gameHash(game: Game): number {
   let h = worldHash(game.world);
   for (const p of game.world.props) {
     h = hash(h, p.id, p.kind, p.stage ?? '', p.picked ? 1 : 0, p.loose ?? 3, p.hits ?? 0, Math.round((p.next ?? -1) * 20), Math.round((p.fuel ?? 0) * 20));
+    if (p.dish) h = hash(h, p.dish);
+    for (const s of p.loot ?? []) h = hash(h, s.item, s.count, s.durability ?? -1, Math.round((s.fresh ?? 1) * 1e4));
   }
   const inv = game.inv;
-  for (const s of [...inv.slots, inv.hand, inv.body]) h = hash(h, s ? s.item : '-', s ? s.count : 0, s?.durability ?? -1);
+  for (const s of [...inv.slots, inv.hand, inv.body]) h = hash(h, s ? s.item : '-', s ? s.count : 0, s?.durability ?? -1, Math.round((s?.fresh ?? 1) * 1e4));
+  const v = game.vitals;
+  h = hash(h, Math.round(v.hunger * 100), Math.round(v.health * 100), Math.round(v.mood * 100), Math.round(game.mist * 20), Math.round(game.grace * 20));
+  h = hash(h, game.ghost ? Math.round(game.ghost.x * 100) : -1, game.ghost ? Math.round(game.ghost.z * 100) : -1, game.over ? 1 : 0, game.deaths);
+  h = hash(h, Math.round(game.world.player.x * 1000), Math.round(game.world.player.z * 1000));
   const a = game.action;
   h = hash(h, a ? a.verb : '-', a ? a.target : 0, game.nextId);
   return h >>> 0;
+}
+
+// ---------------------------------------------------------------- M3: food
+
+function eat(game: Game, slot: number, events: GameEvent[]): void {
+  const inv = game.inv;
+  const s = slot < bagSize(inv) ? inv.slots[slot] : null;
+  if (!s) return;
+  const effect = eatEffect(s.item, s.fresh ?? 1);
+  if (!effect) {
+    events.push({ type: 'note', note: 'notFood' });
+    return;
+  }
+  const item = s.item;
+  takeOne(inv, slot);
+  const v = game.vitals;
+  v.hunger = clamp(v.hunger + effect.hunger, 0, VITALS.hunger);
+  v.health = clamp(v.health + effect.health, 0, VITALS.health);
+  v.mood = clamp(v.mood + effect.mood, 0, VITALS.mood);
+  events.push({ type: 'spend', item, count: 1 }, { type: 'ate', item, effect });
+  if ((s.fresh ?? 1) < 0.5) events.push({ type: 'note', note: 'stale' });
+  if (v.health <= 0) die(game, events);
+}
+
+/** Why these four can't go in this pot now, or null. */
+export function cookBlock(game: Game, pot: Prop, items: readonly ItemId[]): Note | null {
+  if (pot.dish) return 'potBusy';
+  if (items.length !== POT_SLOTS) return 'needFour';
+  if (items.some((i) => !isIngredient(i))) return 'notIngredient';
+  const need = new Map<ItemId, number>();
+  for (const i of items) need.set(i, (need.get(i) ?? 0) + 1);
+  for (const [i, n] of need) if (countOf(game.inv, i) < n) return 'missing';
+  return null;
+}
+
+function roast(game: Game, fire: Prop, item: ItemId, events: GameEvent[]): void {
+  if ((fire.fuel ?? 0) <= 0) {
+    events.push({ type: 'note', note: 'noFire' });
+    return;
+  }
+  const to: ItemId | undefined = item === 'pinecone' ? 'pinenut' : ITEMS[item].food?.roast;
+  if (!to || !removeItem(game.inv, item, 1)) {
+    events.push({ type: 'note', note: 'missing' });
+    return;
+  }
+  if (addItem(game.inv, to, 1) > 0) {
+    addItem(game.inv, item, 1);
+    events.push({ type: 'note', note: 'bagFull' });
+    return;
+  }
+  events.push({ type: 'spend', item, count: 1 }, { type: 'gain', item: to, count: 1 }, { type: 'roasted', from: item, to });
+}
+
+function startCooking(game: Game, pot: Prop, items: readonly ItemId[], events: GameEvent[]): void {
+  const block = cookBlock(game, pot, items);
+  if (block) {
+    events.push({ type: 'note', note: block });
+    return;
+  }
+  for (const i of items) {
+    removeItem(game.inv, i, 1);
+    events.push({ type: 'spend', item: i, count: 1 });
+  }
+  pot.dish = cook(items);
+  pot.next = game.world.time + COOK_SECONDS;
+  events.push({ type: 'cooking', id: pot.id, dish: pot.dish }, { type: 'changed', id: pot.id });
+}
+
+/** Food in the bag goes stale and then bad. Spoiled stacks turn into 坏掉的食物 in place. */
+function spoil(game: Game, events: GameEvent[]): void {
+  const inv = game.inv;
+  for (let i = 0; i < inv.slots.length; i++) {
+    const s = inv.slots[i];
+    if (!s || s.fresh === undefined) continue;
+    s.fresh -= spoilPerTick(s.item, TICK);
+    if (s.fresh > 0) continue;
+    const { item, count } = s;
+    inv.slots[i] = null;
+    const left = addItem(inv, 'rot', count);
+    if (left > 0) inv.slots[i] = { item: 'rot', count: left };
+    events.push({ type: 'spoiled', item, count });
+  }
+}
+
+// ---------------------------------------------------------------- M3: vitals, mist, ghost
+
+function campfireLight(game: Game, x: number, z: number): boolean {
+  return inLight(lights(game).filter((l) => l.id >= 0), x, z);
+}
+
+function live(game: Game, events: GameEvent[]): void {
+  const v = game.vitals;
+  const { x, z } = game.world.player;
+  v.hunger -= (RATES.hungerPerDay / DAY_SECONDS) * TICK;
+  if (v.hunger <= 0) {
+    v.hunger = 0;
+    v.health -= RATES.starve * TICK;
+  } else if (v.hunger >= RATES.fedAbove) {
+    v.health = Math.min(VITALS.health, v.health + RATES.regen * TICK);
+  }
+  let mood = 0;
+  const night = partOf(game.world.time) === 'night';
+  const byFire = campfireLight(game, x, z);
+  if (night && !byFire) mood += RATES.moodNight;
+  if (byFire) mood += RATES.moodFire;
+  if (game.mist >= MIST.warn - 1e-6) mood += RATES.moodMist;
+  v.mood = clamp(v.mood + mood * TICK, 0, VITALS.mood);
+  if (v.health <= 0) die(game, events);
+}
+
+function mist(game: Game, events: GameEvent[]): void {
+  const { x, z } = game.world.player;
+  const before = game.mist;
+  if (game.grace > 0) game.grace = Math.max(0, game.grace - TICK);
+  const dark = partOf(game.world.time) === 'night' && !inLight(lights(game), x, z);
+  if (dark && game.grace <= 0) game.mist += TICK;
+  else game.mist = Math.max(0, game.mist - MIST.decay * TICK);
+  const EPS = 1e-6; // the mist sums ticks; 120 of them must make 6 s
+  if (before < MIST.warn - EPS && game.mist >= MIST.warn - EPS) {
+    events.push({ type: 'mist', stage: 'warn' }, { type: 'note', note: 'mistWarn' });
+  }
+  if (before > 0 && game.mist === 0) events.push({ type: 'mist', stage: 'clear' });
+  if (game.mist < MIST.push - EPS) return;
+  if (game.options.hardcore) {
+    game.mist = MIST.push;
+    game.vitals.health -= MIST.hardcoreDamage * TICK;
+    if (game.vitals.health <= 0) die(game, events);
+    return;
+  }
+  // Carried back: a few things drop where she stood, to find again in daylight.
+  const p = game.world.player;
+  const k = 1 + (hash(game.world.seed, Math.round(game.world.time / TICK), 'mistdrop') % 3);
+  dropStacks(game, p.x, p.z, k, events);
+  const home = homeSpot(game, p.x, p.z);
+  p.x = home.x;
+  p.z = home.z;
+  game.action = null;
+  game.mist = 0;
+  game.grace = MIST.grace;
+  events.push({ type: 'mist', stage: 'pushed' }, { type: 'note', note: 'mistPushed' });
+}
+
+/** Moves up to `count` random bag stacks into a bundle on the ground. Returns how many went. */
+function dropStacks(game: Game, x: number, z: number, count: number, events: GameEvent[]): number {
+  const inv = game.inv;
+  const full: number[] = [];
+  for (let i = 0; i < bagSize(inv); i++) if (inv.slots[i]) full.push(i);
+  const loot: LootStack[] = [];
+  let salt = 0;
+  while (loot.length < count && full.length > 0) {
+    const at = hash(game.world.seed, Math.round(game.world.time / TICK), game.deaths, salt++, 'pick') % full.length;
+    const slot = full.splice(at, 1)[0]!;
+    const s = inv.slots[slot]!;
+    inv.slots[slot] = null;
+    loot.push({ ...s });
+    events.push({ type: 'spend', item: s.item, count: s.count });
+  }
+  if (loot.length === 0) return 0;
+  const id = game.nextId++;
+  game.world.props.push({ id, kind: 'drop', x, z, radius: 0, loot });
+  events.push({ type: 'added', id });
+  return loot.length;
+}
+
+/** Where she wakes up or is carried to: beside the nearest burning campfire, else the spawn. */
+export function homeSpot(game: Game, fromX: number, fromZ: number): { x: number; z: number } {
+  const world = game.world;
+  let best: Prop | null = null;
+  let d = Infinity;
+  for (const p of world.props) {
+    if ((p.kind !== 'campfire' && p.kind !== 'firepit') || (p.fuel ?? 0) <= 0) continue;
+    const dd = (p.x - fromX) ** 2 + (p.z - fromZ) ** 2;
+    if (dd < d) {
+      d = dd;
+      best = p;
+    }
+  }
+  if (best) {
+    const r = best.radius + PLAYER_RADIUS + 0.45;
+    const a0 = Math.atan2(fromX - best.x, fromZ - best.z);
+    for (let k = 0; k < 12; k++) {
+      const a = a0 + (k % 2 === 0 ? 1 : -1) * Math.ceil(k / 2) * (Math.PI / 6);
+      const x = best.x + Math.sin(a) * r;
+      const z = best.z + Math.cos(a) * r;
+      if (standable(world, x, z) && !hitsProp(world, x, z)) return { x, z };
+    }
+  }
+  return { ...game.spawn };
+}
+
+function die(game: Game, events: GameEvent[]): void {
+  const p = game.world.player;
+  game.vitals.health = 0;
+  game.action = null;
+  game.mist = 0;
+  game.deaths += 1;
+  if (game.options.permadeath) {
+    game.over = true;
+    events.push({ type: 'died', permanent: true });
+    return;
+  }
+  // Half the bag stays where she fell; she floats home as a ghost; mood is halved.
+  let full = 0;
+  for (let i = 0; i < bagSize(game.inv); i++) if (game.inv.slots[i]) full++;
+  dropStacks(game, p.x, p.z, Math.ceil(full / 2), events);
+  game.vitals.mood = Math.floor(game.vitals.mood / 2);
+  const home = homeSpot(game, p.x, p.z);
+  game.ghost = { x: home.x, z: home.z, t: 0 };
+  events.push({ type: 'died', permanent: false });
+}
+
+function float(game: Game, events: GameEvent[]): void {
+  const g = game.ghost!;
+  const p = game.world.player;
+  g.t += TICK;
+  const dx = g.x - p.x;
+  const dz = g.z - p.z;
+  const len = Math.hypot(dx, dz);
+  const step = GHOST.speed * TICK;
+  if (len > step) {
+    p.x += (dx / len) * step;
+    p.z += (dz / len) * step;
+    p.yaw = Math.atan2(dx, dz);
+    return;
+  }
+  p.x = g.x;
+  p.z = g.z;
+  if (g.t < GHOST.min) return;
+  game.ghost = null;
+  game.vitals.health = GHOST.health;
+  game.vitals.hunger = Math.max(game.vitals.hunger, GHOST.hunger);
+  game.grace = MIST.grace;
+  events.push({ type: 'revived' });
+}
+
+/** Each morning the tide leaves a few clams on the sand by the water. */
+function tide(game: Game, day: number): void {
+  const world = game.world;
+  let have = world.props.filter((p) => p.kind === 'clam').length;
+  let added = 0;
+  const cells = world.sizeX * world.sizeZ;
+  for (let k = 0; k < 400 && added < TIDE.perDay && have < TIDE.max; k++) {
+    const i = hash(world.seed, day, k, 'tide') % cells;
+    if (world.water[i] || world.biome[i] !== BIOME.sand || world.coast[i]! > 2) continue;
+    const x = (i % world.sizeX) + 0.2 + (hash(world.seed, day, k, 'tx') % 600) / 1000;
+    const z = Math.floor(i / world.sizeX) + 0.2 + (hash(world.seed, day, k, 'tz') % 600) / 1000;
+    if (world.props.some((p) => Math.abs(p.x - x) < 0.8 && Math.abs(p.z - z) < 0.8)) continue;
+    world.props.push({ id: game.nextId++, kind: 'clam', x, z, radius: 0 });
+    added++;
+    have++;
+  }
 }
 
 /** Re-exported so tests and the page can check a spot without the bag. */
