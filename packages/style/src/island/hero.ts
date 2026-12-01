@@ -6,7 +6,8 @@
 // art is used.
 
 import { compose, rotationX, rotationY, rotationZ, scaling, translation, type Mat4, type Vec3 } from '@/core/mat4';
-import { MeshBuilder, PATTERN, type MeshData } from '@/gen/mesh';
+import { EDGE_FAR, MeshBuilder, PATTERN, type MeshData } from '@/gen/mesh';
+import { BODY_MARK } from '@/gen/foliage';
 
 export type HeroJoint = 'body' | 'head' | 'eyes' | 'armL' | 'armR' | 'legL' | 'legR';
 
@@ -73,8 +74,9 @@ const hex = (h: string): RGB => [0, 1, 2].map((k) => Number.parseInt(h.slice(1 +
 const mixRGB = (a: RGB, b: RGB, t: number): RGB => [0, 1, 2].map((k) => Math.round(a[k]! + (b[k]! - a[k]!) * Math.min(1, Math.max(0, t)))) as RGB;
 const smooth = (e0: number, e1: number, x: number): number => { const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0))); return t * t * (3 - 2 * t); };
 
-const SPHERE: readonly (readonly [number, number])[] = Array.from({ length: 11 }, (_, i) => {
-  const t = -Math.PI / 2 + (i / 10) * Math.PI;
+// Fifteen rings (was eleven): seen close, the slim arms and legs showed their rings as soft facets.
+const SPHERE: readonly (readonly [number, number])[] = Array.from({ length: 15 }, (_, i) => {
+  const t = -Math.PI / 2 + (i / 14) * Math.PI;
   return [Math.abs(Math.cos(t)) < 1e-9 ? 0 : Math.cos(t), Math.sin(t)] as const;
 });
 
@@ -86,6 +88,8 @@ function ellipsoid(
   if (typeof ink === 'number') b.setInkId(ink);
   else b.setInk(ink);
   b.setSway(0);
+  // Skin is marked for its warm translucency (BODY_MARK); anything else is plain.
+  b.setEdge(color === SKIN || color === SKIN_SHADE ? BODY_MARK.skin : EDGE_FAR);
   b.at(translation(x, y, z), () => {
     b.scale(rx, ry, rz);
     b.lathe(SPHERE, { segments, smooth: true });
@@ -288,7 +292,9 @@ export function heroParts(): HeroPart[] {
   ellipsoid(head, SK.x, SK.y, SK.z, SK.rx, SK.ry, SK.rz, SKIN, PATTERN.none, SOFT_HERO_INK, 28);
   for (const s of [-1, 1]) ellipsoid(head, s * 0.222, 0.19, 0.005, 0.034, 0.044, 0.028, SKIN, PATTERN.none, SOFT_HERO_INK, 12);
   head.setPattern(PATTERN.none).setInkId(SOFT_HERO_INK).setSway(0);
+  head.setEdge(BODY_MARK.hair);
   sculpt(head, [SK.x, SK.y, SK.z], [SK.rx, SK.ry, SK.rz], 120, 56, hairShell, hairColor);
+  head.setEdge(EDGE_FAR);
   // A tiny nose, a small smile and soft rosy cheeks.
   onFace(head, 0, 0.152, -0.002, () => ellipsoid(head, 0, 0, 0, 0.016, 0.011, 0.009, SKIN_SHADE, PATTERN.none, SOFT_HERO_INNER_INK, 12));
   for (let k = 0; k < 7; k++) {
@@ -321,16 +327,16 @@ export function heroParts(): HeroPart[] {
     // A puffed short sleeve, a slim arm angled a little out, a round hand (no fingers).
     ellipsoid(b, s * 0.012, -0.03, 0, 0.05, 0.056, 0.05, TOP, PATTERN.cloth, 'sleeve', 16);
     ellipsoid(b, s * 0.016, -0.068, 0, 0.046, 0.016, 0.046, TOP_TRIM, PATTERN.cloth, 'cuff', 14);
-    ellipsoid(b, s * 0.02, -0.145, 0.004, 0.025, 0.075, 0.025, SKIN, PATTERN.none, 'arm', 12);
-    ellipsoid(b, s * 0.022, -0.238, 0.008, 0.041, 0.041, 0.04, SKIN, PATTERN.none, 'hand', 16);
+    ellipsoid(b, s * 0.02, -0.145, 0.004, 0.025, 0.075, 0.025, SKIN, PATTERN.none, 'arm', 20);
+    ellipsoid(b, s * 0.022, -0.238, 0.008, 0.041, 0.041, 0.04, SKIN, PATTERN.none, 'hand', 20);
     return b.build();
   };
 
   const leg = (side: 'legL' | 'legR'): MeshData => {
     const b = new MeshBuilder({ ink: `lumi-${side}` });
     // A thin leg, a folded sock, a round little shoe.
-    ellipsoid(b, 0, -0.075, 0, 0.026, 0.075, 0.026, SKIN, PATTERN.none, 'leg', 12);
-    ellipsoid(b, 0, -0.142, 0.002, 0.031, 0.024, 0.031, SOCK, PATTERN.cloth, 'sock', 12);
+    ellipsoid(b, 0, -0.075, 0, 0.026, 0.075, 0.026, SKIN, PATTERN.none, 'leg', 20);
+    ellipsoid(b, 0, -0.142, 0.002, 0.031, 0.024, 0.031, SOCK, PATTERN.cloth, 'sock', 18);
     ellipsoid(b, 0, -0.17, 0.02, 0.047, 0.036, 0.066, SHOE, PATTERN.none, 'shoe', 16);
     ellipsoid(b, 0, -0.196, 0.02, 0.046, 0.009, 0.064, SHOE_SOLE, PATTERN.none, 'sole', 14);
     return b.build();

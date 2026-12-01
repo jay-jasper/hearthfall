@@ -25,3 +25,13 @@ export const FOLIAGE = {
    */
   bulb: 207,
 } as const;
+
+/**
+ * Not foliage either: marks on 小灯 (the art pass) that her soft painting reads per pixel, in the same
+ * `edge` attribute (her patterns, none and cloth, never read it): the hair shell takes strands and a
+ * sheen along them, the skin a little warm light through it at the shadow's edge.
+ */
+export const BODY_MARK = {
+  hair: 208,
+  skin: 209,
+} as const;

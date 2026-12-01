@@ -1083,6 +1083,17 @@ void main(){
       float a = top ? vW.x : dot(vW.xz, tang);
       col *= 0.96 + 0.05 * sin(a * 16.0 + vW.y * 3.0 + n2(wall * 2.0) * 3.0);
       pen = lineAA(abs(fract(a * 4.0 + 0.3 * sin(vW.y * 5.0)) - 0.5), 0.015) * step(0.6, h1(vec2(floor(a * 4.0), 1.0))) * 0.14 * fade(0.25);
+      if (clean) {
+        // A plain weave, seen only up close: warp and weft threads taking turns on top. Round the
+        // part's own axis (a whole number of threads, so no seam where the angle wraps) and up it.
+        vec3 off = vW - vOrigin;
+        float wu = atan(off.x, off.z) * 72.0, wv = vW.y * 290.0;
+        float over = step(0.0, sin(wu * 0.5) * sin(wv * 0.5));
+        float thread = mix(0.5 + 0.5 * cos(wv), 0.5 + 0.5 * cos(wu), over);
+        float fine = 1.0 - smoothstep(0.35, 0.9, max(fwidth(wu), fwidth(wv)) / 3.14159);   // gone before it would shimmer
+        col *= 1.0 + (thread - 0.5) * 0.07 * fine;
+        col *= 1.0 + (n2(vec2(wu * 0.08, wv * 0.02)) - 0.5) * 0.05 * fine;              // slubs: a thread a shade off
+      }
     } else if (pat == 22) {
       // ── metal: one soft streak of light, no pencil
       hatchable = 0.3;
@@ -1167,9 +1178,32 @@ void main(){
     float moonRim = uGlow * pow(1.0 - abs(dot(normalize(n), normalize(uZOrigin - vW))), 3.2);
     col += vec3(0.018, 0.035, 0.085) * moonRim;
     if (clean) {
-      // A soft rim of sky light round her edge, stronger on the side away from the sun.
-      float edgeLight = pow(1.0 - abs(dot(normalize(n), normalize(uZOrigin - vW))), 2.6);
-      col += vec3(0.16, 0.15, 0.13) * edgeLight * (0.55 + 0.45 * (1.0 - max(dot(n, uLight), 0.0))) * (1.0 - 0.7 * uGlow);
+      vec3 eye = normalize(uZOrigin - vW);
+      float nl = dot(n, uLight);
+      // Hair (BODY_MARK.hair, gen/foliage.ts): fine strands falling from the crown, and a soft sheen
+      // running across them where the light catches along the strand (the hair's own highlight).
+      if (abs(vEdge - 208.0) < 0.5) {
+        vec3 off = vW - vOrigin;
+        vec2 dir = off.xz / max(length(off.xz), 1e-4);          // round the head, no seam
+        float strand = n2(dir * 26.0 + vec2(off.y * 2.2, 0.0)) * 0.6 + n2(dir * 61.0 + vec2(0.0, off.y * 4.0 + 3.0)) * 0.4;
+        float fine = fade(0.02);
+        col *= 1.0 + (strand - 0.5) * 0.16 * fine;
+        vec3 T = vec3(0.0, 1.0, 0.0) - n * n.y;                 // down the strand
+        T /= max(length(T), 1e-3);
+        float tH = dot(T, normalize(uLight + eye)) + (strand - 0.5) * 0.3;
+        float sheen = pow(sqrt(max(0.0, 1.0 - tH * tH)), 24.0) * smoothstep(-0.2, 0.4, nl);
+        col += vec3(0.075, 0.06, 0.045) * sheen * (1.0 - 0.6 * uGlow);
+      }
+      // Skin (BODY_MARK.skin): a little warm light through it where the shade begins, as on a
+      // cheek or an ear in the sun.
+      if (abs(vEdge - 209.0) < 0.5) {
+        float through = clamp((nl + 0.5) / 1.5, 0.0, 1.0) - max(nl, 0.0);
+        col += vec3(0.085, 0.03, 0.012) * max(through, 0.0) * (1.0 - 0.6 * uGlow);
+      }
+      // A soft rim of sky light round the edge (the hour's sky colour), stronger away from the sun.
+      float edgeLight = pow(1.0 - abs(dot(normalize(n), eye)), 2.6);
+      vec3 rimC = mix(vec3(0.16, 0.15, 0.13), uSkyTint * 0.19, 0.5);
+      col += rimC * edgeLight * (0.55 + 0.45 * (1.0 - max(nl, 0.0))) * (1.0 - 0.7 * uGlow);
     }
   }
 

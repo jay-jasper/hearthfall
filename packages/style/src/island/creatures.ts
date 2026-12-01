@@ -22,7 +22,10 @@ function limb(b: MeshBuilder, a: readonly [number, number, number], to: readonly
   b.at(translation(a[0], a[1], a[2]), () => {
     b.rotateY(Math.atan2(dx, dz));
     b.rotateX(Math.acos(Math.max(-1, Math.min(1, dy / len))));
-    b.lathe([[r0, 0], [(r0 + r1) / 2, len * 0.5], [r1, len]], { segments, smooth: true, capBottom: true, capTop: true });
+    // Five rings and at least ten sides (were three and as few as six): close up, a leg read as a
+    // hexagonal post.
+    const sides = Math.max(10, Math.round(segments * 1.4));
+    b.lathe([0, 0.25, 0.5, 0.75, 1].map((t) => [r0 + (r1 - r0) * t, len * t] as [number, number]), { segments: sides, smooth: true, capBottom: true, capTop: true });
   });
 }
 

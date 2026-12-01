@@ -1,4 +1,7 @@
 import { describe, expect, test } from 'vitest';
+import { BODY_MARK, FOLIAGE } from '@/gen/foliage';
+import { EDGE_FAR } from '@/gen/mesh';
+import { heroParts } from '@/island/hero';
 import { surfaceFragment } from './shaders/surface';
 
 // The art pass's per-pixel detail lives in the surface shader: code, no textures.
@@ -21,5 +24,30 @@ describe('per-pixel relief', () => {
     // the tone steps still come from the round mesh normal (toneOf(n) above), not the relief
     expect(surfaceFragment).toContain('float s = toneOf(n);');
     expect(surfaceFragment).not.toContain('toneOf(nb)');
+  });
+
+  test('小灯: her hair shell and her skin carry their marks, nothing else does, and they clash with no foliage code', () => {
+    expect(Object.values(FOLIAGE)).not.toContain(BODY_MARK.hair);
+    expect(Object.values(FOLIAGE)).not.toContain(BODY_MARK.skin);
+    const parts = heroParts();
+    const count = (name: string, mark: number): number => {
+      const m = parts.find((p) => p.name === name)!.mesh;
+      let k = 0;
+      for (const e of m.edge) if (Math.abs(e - mark) < 1e-6) k++;
+      return k;
+    };
+    expect(count('head', BODY_MARK.hair)).toBeGreaterThan(1000);   // the sculpted shell
+    expect(count('head', BODY_MARK.skin)).toBeGreaterThan(100);    // the face
+    expect(count('armL', BODY_MARK.skin)).toBeGreaterThan(100);
+    expect(count('body', BODY_MARK.skin) + count('body', BODY_MARK.hair)).toBe(0);  // all cloth
+    for (const p of parts) for (const e of p.mesh.edge) expect([EDGE_FAR, BODY_MARK.hair, BODY_MARK.skin]).toContain(e);
+  });
+
+  test('soft painting: hair strands and sheen, warm skin, a weave on cloth, a rim in the sky colour, all only on the clean figures', () => {
+    expect(surfaceFragment).toContain('abs(vEdge - 208.0) < 0.5');
+    expect(surfaceFragment).toContain('abs(vEdge - 209.0) < 0.5');
+    expect(branch(21)).toContain('if (clean) {');
+    expect(branch(21)).toContain('atan(off.x, off.z) * 72.0');   // a whole number of threads round: no seam
+    expect(surfaceFragment).toContain('uSkyTint * 0.19');
   });
 });
