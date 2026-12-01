@@ -114,6 +114,7 @@ const toIsland = (prop: Prop): IslandProp => ({
   ...(prop.picked ? { picked: true } : {}),
   ...(prop.kind === 'campfire' || prop.kind === 'firepit' ? { lit: (prop.fuel ?? 0) > 0 } : {}),
   ...(prop.kind === 'pot' ? { pot: prop.dish ? (prop.next !== undefined ? 'cooking' : 'ready') : 'idle' } as const : {}),
+  ...(prop.kind === 'trap' && prop.loot?.length ? { sprung: true } : {}),
 });
 
 const view = createIslandView(canvas, {
@@ -552,6 +553,13 @@ const handle = (events: GameEvent[]): void => {
       }
       case 'season':
         break;
+      case 'snared': {
+        // The rabbit fades where it was caught; the snare redraws with it in.
+        const seen = mobSeen.get(e.id);
+        if (seen) dying.push({ ...seen, t: 0 });
+        hud.toast('草绳套套住了一只跳跳兔', 'gain');
+        break;
+      }
       case 'sleep':
         if (e.asleep) hud.toast('小灯铺开睡草席，在火边睡着了……（按 Z 或走动醒来）');
         break;
@@ -761,7 +769,7 @@ const frame = (now: number): void => {
         hud.hint(`${MOB_NAME[mob.kind]}${mood} · ${Math.max(0, Math.ceil(mob.hp))}/${MOBS[mob.kind].hp} — 左键：攻击`, mouse.x, mouse.y);
       } else if (prop) {
         const verb = verbFor(game, prop);
-        const what = verb === 'chop' || verb === 'mine' || verb === 'pick' || verb === 'gather' || verb === 'fuel' ? `左键：${actionHint(prop.kind, verb, prop.stage)}` : NOTE[verb as Note];
+        const what = verb === 'chop' || verb === 'mine' || verb === 'pick' || verb === 'gather' || verb === 'fuel' || verb === 'collect' ? `左键：${actionHint(prop.kind, verb, prop.stage)}` : NOTE[verb as Note];
         const fuel = prop.kind === 'campfire' || prop.kind === 'firepit' ? ` · 还能烧 ${Math.ceil(prop.fuel ?? 0)} 秒` : '';
         hud.hint(`${NAME[prop.kind]}${prop.stage === 'sapling' ? '苗' : prop.stage === 'small' ? '（小）' : ''}${fuel} — ${what}`, mouse.x, mouse.y);
       } else hud.hint(null);

@@ -7,7 +7,7 @@ import { CELL_H, chunksAcross, groundMapFor, ISLAND_DIMS, type WorldDims } from 
 import { hash } from '@/core/rand';
 import { meshBounds, parseColor, type MeshData } from '@/gen/mesh';
 import { heroBedMesh, heroMatrices, heroParts, heroWornMesh, type HeroPose, type HeroWorn } from '@/island/hero';
-import { burrowMesh, creatureMatrix, creatureMesh, nestMesh, type CreatureKind } from '@/island/creatures';
+import { burrowMesh, creatureMatrix, creatureMesh, nestMesh, trapMesh, type CreatureKind } from '@/island/creatures';
 import type { Mat4 } from '@/core/mat4';
 import { benchMesh, berryBushMesh, broadleafMesh, clamMesh, dropMesh, firepitMesh, hearthMesh, heldToolMesh, pineMesh, potMesh, rockMesh, saplingMesh, stumpMesh, type HeldTool, type PotState } from '@/island/props';
 import { compose, rotationY, scaling, translation } from '@/core/mat4';
@@ -55,7 +55,7 @@ export interface IslandStats {
 
 export interface IslandProp {
   id: number;
-  kind: 'tree' | 'rock' | 'grass' | 'berry' | 'campfire' | 'firepit' | 'bench' | 'stump' | 'pot' | 'clam' | 'drop' | 'burrow' | 'nest';
+  kind: 'tree' | 'rock' | 'grass' | 'berry' | 'campfire' | 'firepit' | 'bench' | 'stump' | 'pot' | 'clam' | 'drop' | 'burrow' | 'nest' | 'trap';
   x: number;
   z: number;
   species?: 'broadleaf' | 'pine';
@@ -67,6 +67,8 @@ export interface IslandProp {
   lit?: boolean;
   /** 咕嘟锅: cold, cooking or a dish ready. */
   pot?: PotState;
+  /** M5 草绳套: something caught in it. */
+  sprung?: boolean;
 }
 
 /** M4: a creature to draw this frame. Ones not in the latest list are not drawn. */
@@ -129,7 +131,7 @@ export interface IslandFire {
 
 /** A placement preview: drawn as a hollow ink shell, tinted red where it cannot go. */
 export interface IslandGhost {
-  kind: 'campfire' | 'firepit' | 'bench' | 'pot' | 'sapling';
+  kind: 'campfire' | 'firepit' | 'bench' | 'pot' | 'trap' | 'sapling';
   x: number;
   z: number;
   ok: boolean;
@@ -583,6 +585,8 @@ export function createIslandView(canvas: HTMLCanvasElement, opts: IslandOptions 
         return burrowMesh(prop.x, prop.z, gy, prop.id);
       case 'nest':
         return nestMesh(prop.x, prop.z, gy, prop.id);
+      case 'trap':
+        return trapMesh(prop.x, prop.z, gy, prop.id, prop.sprung === true);
     }
   };
   const fades = (prop: IslandProp): boolean => prop.kind === 'tree' ? prop.stage !== 'sapling' : prop.kind === 'rock' || prop.kind === 'berry' || prop.kind === 'bench';
@@ -691,7 +695,7 @@ export function createIslandView(canvas: HTMLCanvasElement, opts: IslandOptions 
   heroPool.pool.put('hero-bed', 1, heroBedMesh(), bedSlot);
   // Placement previews, built once at the origin and moved by their slot.
   const ghostSlots = new Map<IslandGhost['kind'], number>();
-  for (const kind of ['campfire', 'firepit', 'bench', 'pot', 'sapling'] as const) {
+  for (const kind of ['campfire', 'firepit', 'bench', 'pot', 'trap', 'sapling'] as const) {
     const slot = slots.alloc(true);
     ghostSlots.set(kind, slot);
     slots.setVisible(slot, false);
@@ -699,6 +703,7 @@ export function createIslandView(canvas: HTMLCanvasElement, opts: IslandOptions 
       : kind === 'firepit' ? firepitMesh(0, 0, 0, true)
         : kind === 'bench' ? benchMesh(0, 0, 0, 0.3)
           : kind === 'pot' ? potMesh(0, 0, 0)
+            : kind === 'trap' ? trapMesh(0, 0, 0, 1, false)
             : saplingMesh(0, 0, 0, true, 1);
     heroPool.pool.put(`ghost-${kind}`, 1, mesh, slot);
   }

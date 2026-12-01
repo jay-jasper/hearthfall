@@ -78,6 +78,7 @@ export const NAME: Record<PropKind, string> = {
   drop: '掉落的包袱',
   burrow: '兔子洞',
   nest: '丝团巢',
+  trap: '草绳套',
 };
 
 /** What a verb on a prop gets you, for the hover hint. */
@@ -91,6 +92,8 @@ export function actionHint(kind: PropKind, verb: Verb, stage?: string): string {
   if (verb === 'fuel') return '添柴';
   if (kind === 'clam') return '捡蛤蜊';
   if (kind === 'drop') return '捡回包袱';
+  if (kind === 'trap' && verb === 'collect') return '取下套住的兔子（小肉）';
+  if (kind === 'trap') return '收起草绳套';
   if (verb === 'collect') return '盛出做好的菜';
   return VERB[verb];
 }

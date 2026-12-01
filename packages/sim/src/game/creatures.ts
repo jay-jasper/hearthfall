@@ -10,7 +10,7 @@ import { groundY, rayCylinder, type Ray } from '../player/pick';
 import { TICK } from '../tick';
 import { partOf } from '../time';
 import { columnAt } from '../world/gen';
-import { BIOME, type LootStack } from '../world/types';
+import { BIOME, type LootStack, type Prop } from '../world/types';
 import type { Action, Game, GameEvent } from './game';
 
 export type MobKind = 'rabbit' | 'boar' | 'crawler';
@@ -99,6 +99,9 @@ export const COMBAT = {
   scary: 6,
   cap: 150,
 } as const;
+
+/** M5: the 草绳套. A rabbit whose middle comes this close to an empty one is caught; four catches wear it out. */
+export const TRAP = { reach: 0.3, uses: 4 } as const;
 
 export const SPAWN = {
   burrows: 5,
@@ -240,6 +243,11 @@ const gapTo = (game: Game, m: Mob): number => dist(m.x, m.z, game.world.player.x
 export function stepMobs(game: Game, events: GameEvent[]): void {
   const n = Math.round(game.world.time / TICK);
   const p = game.world.player;
+  // Empty snares, gathered once a tick (usually none).
+  let traps: Prop[] | null = null;
+  for (const prop of game.world.props) {
+    if (prop.kind === 'trap' && !prop.loot?.length) (traps ??= []).push(prop);
+  }
   for (const m of game.mobs.slice()) {
     const far = dist(m.x, m.z, p.x, p.z) > COMBAT.far;
     if (far && (n + m.id) % COMBAT.farTicks !== 0) continue;
@@ -261,7 +269,30 @@ export function stepMobs(game: Game, events: GameEvent[]): void {
       continue;
     }
     if (far || (n + m.id) % COMBAT.thinkTicks === 0) think(game, m);
+    const ox = m.x;
+    const oz = m.z;
     walk(game, m, dt);
+    if (traps && m.kind === 'rabbit' && !m.hidden) snare(game, m, ox, oz, traps, events);
+  }
+}
+
+/** A rabbit running over an empty 草绳套 is caught: it leaves the island's creatures and lies in the snare. */
+function snare(game: Game, m: Mob, ox: number, oz: number, traps: Prop[], events: GameEvent[]): void {
+  // Along the whole step, so a far rabbit's one-second stride cannot hop clean over it.
+  const sx = m.x - ox;
+  const sz = m.z - oz;
+  const len2 = sx * sx + sz * sz;
+  for (let i = 0; i < traps.length; i++) {
+    const t = traps[i]!;
+    if (t.x < Math.min(ox, m.x) - TRAP.reach || t.x > Math.max(ox, m.x) + TRAP.reach || t.z < Math.min(oz, m.z) - TRAP.reach || t.z > Math.max(oz, m.z) + TRAP.reach) continue;
+    const k = len2 > 0 ? Math.max(0, Math.min(1, ((t.x - ox) * sx + (t.z - oz) * sz) / len2)) : 0;
+    if (dist(t.x, t.z, ox + sx * k, oz + sz * k) > TRAP.reach) continue;
+    game.mobs.splice(game.mobs.indexOf(m), 1);
+    t.loot = MOBS.rabbit.drops.map(([item, count]) => ({ item, count }));
+    traps.splice(i, 1);
+    events.push({ type: 'snared', id: m.id, trap: t.id, kind: m.kind }, { type: 'changed', id: t.id });
+    if (game.action?.verb === 'attack' && game.action.target === m.id) game.action = null;
+    return;
   }
 }
 

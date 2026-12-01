@@ -47,7 +47,7 @@ export {
   yieldOf,
 } from './game/game';
 export type { Action, Command, Game, GameEvent, GameInput, Light, Note, Verb } from './game/game';
-export { COMBAT, MOBS, SPAWN, hostileNear, isHostile, mobById, nearestMob, pickMob, spawnMob, weaponOf } from './game/creatures';
+export { COMBAT, MOBS, SPAWN, TRAP, hostileNear, isHostile, mobById, nearestMob, pickMob, spawnMob, weaponOf } from './game/creatures';
 export type { Mob, MobDef, MobKind, MobState } from './game/creatures';
 export { FROST_DAY, TEMP, WEATHER, falling, seasonOf, skyAt, spellOf, targetTemp } from './game/climate';
 export type { Season, Weather, WeatherKind } from './game/climate';

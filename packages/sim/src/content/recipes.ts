@@ -22,6 +22,7 @@ export const RECIPES: readonly Recipe[] = [
   { id: 'torch', output: 'torch', count: 1, inputs: [['twig', 2], ['grass', 2]], station: 'hand' },
   { id: 'campfire', output: 'campfire', count: 1, inputs: [['log', 2], ['grass', 3]], station: 'hand' },
   { id: 'rope', output: 'rope', count: 1, inputs: [['grass', 3]], station: 'hand' },
+  { id: 'trap', output: 'trap', count: 1, inputs: [['twig', 3], ['rope', 2]], station: 'hand' },
   { id: 'bench', output: 'bench', count: 1, inputs: [['log', 4], ['stone', 4]], station: 'hand' },
   { id: 'strawhat', output: 'strawhat', count: 1, inputs: [['grass', 6]], station: 'hand' },
   { id: 'board', output: 'board', count: 1, inputs: [['log', 3]], station: 'bench' },

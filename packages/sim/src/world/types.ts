@@ -14,7 +14,9 @@ export type PropKind = 'tree' | 'rock' | 'grass' | 'berry' | 'stump' | 'campfire
   // M3: the 咕嘟锅, clams the tide brings, and a little bundle of things dropped in the mist.
   | 'pot' | 'clam' | 'drop'
   // M4: a 跳跳兔 burrow and a 丝团巢 (夜爬虫 nest), laid out at play time, not by generation.
-  | 'burrow' | 'nest';
+  | 'burrow' | 'nest'
+  // M5: a 草绳套 set on the ground (`loot` holds what it caught; `hits` counts catches collected).
+  | 'trap';
 
 /** A stack lying on the ground (same shape as a bag stack). */
 export interface LootStack {

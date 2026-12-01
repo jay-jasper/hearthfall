@@ -42,7 +42,7 @@ import { TICK } from '../tick';
 import { DAY_SECONDS, partOf } from '../time';
 import { createWorld, columnAt } from '../world/gen';
 import { worldHash } from '../world/hash';
-import { COMBAT, duskSpawn, fight, hostileNear, mobById, populate, stagger, stepMobs, type Mob, type MobKind } from './creatures';
+import { COMBAT, TRAP, duskSpawn, fight, hostileNear, mobById, populate, stagger, stepMobs, type Mob, type MobKind } from './creatures';
 import { TEMP, WEATHER, falling, seasonOf, skyAt, stepTemp, stepWeather, wornWarmth, type Weather } from './climate';
 import { BIOME, type LootStack, type Prop, type World } from '../world/types';
 
@@ -81,8 +81,9 @@ export type GameEvent =
   | { type: 'missed'; id: number }
   | { type: 'slain'; id: number; kind: MobKind }
   | { type: 'season'; season: 'warm' | 'frost' }
-  // M5: she lay down on her bedroll, or woke up.
-  | { type: 'sleep'; asleep: boolean };
+  // M5: she lay down on her bedroll, or woke up; a 草绳套 caught something.
+  | { type: 'sleep'; asleep: boolean }
+  | { type: 'snared'; id: number; trap: number; kind: MobKind };
 
 export type Command =
   | { type: 'interact'; id: number }
@@ -173,7 +174,7 @@ export const FIRE = {
   firepit: { max: 360, start: 150 },
 } as const;
 /** Footprint of what can be placed. */
-export const PLACE_RADIUS: Record<StructureKind | 'sapling', number> = { campfire: 0.5, firepit: 0.55, bench: 0.45, pot: 0.45, sapling: 0.15 };
+export const PLACE_RADIUS: Record<StructureKind | 'sapling', number> = { campfire: 0.5, firepit: 0.55, bench: 0.45, pot: 0.45, trap: 0.22, sapling: 0.15 };
 const TREE_RADIUS = 0.38;
 const LOOSE: readonly ItemId[] = ['flint', 'stone', 'flint'];
 const FUEL_ORDER: readonly ItemId[] = ['log', 'board', 'twig', 'pinecone', 'grass', 'rot'];
@@ -257,6 +258,9 @@ export function verbFor(game: Game, prop: Prop): Verb | Note {
       return 'burrow';
     case 'nest':
       return 'nest';
+    case 'trap':
+      // Something in it: take it out. Empty: fold it up and take it back.
+      return prop.loot?.length ? 'collect' : 'pick';
   }
 }
 
@@ -277,6 +281,7 @@ export function yieldOf(game: Game, prop: Prop, verb: Verb): [ItemId, number][] 
     return [[LOOSE[3 - (prop.loose ?? 3)] ?? 'flint', 1]];
   }
   if (verb === 'pick') {
+    if (prop.kind === 'trap') return [['trap', 1]];
     if (prop.kind === 'berry') return [['berry', 3]];
     if (prop.kind === 'clam') return [['clam', 1]];
     if (prop.kind === 'drop') return (prop.loot ?? []).map((s) => [s.item, s.count]);
@@ -284,6 +289,7 @@ export function yieldOf(game: Game, prop: Prop, verb: Verb): [ItemId, number][] 
     return greens ? [['grass', 2], ['greens', 1]] : [['grass', 2]];
   }
   if (verb === 'collect' && prop.dish) return [[prop.dish, 1]];
+  if (verb === 'collect' && prop.kind === 'trap') return (prop.loot ?? []).map((s) => [s.item, s.count]);
   return [];
 }
 
@@ -723,7 +729,11 @@ function swing(game: Game, action: Action, prop: Prop, events: GameEvent[]): voi
     game.action = null;
     return;
   }
-  if (prop.kind === 'drop') {
+  if (prop.kind === 'trap' && verb === 'pick') {
+    // The snare goes back in the bag with the catches it has left.
+    addItem(inv, 'trap', 1, TRAP.uses - (prop.hits ?? 0));
+    events.push({ type: 'gain', item: 'trap', count: 1 });
+  } else if (prop.kind === 'drop' || prop.kind === 'trap') {
     for (const s of prop.loot ?? []) {
       addItem(inv, s.item, s.count, s.durability, s.fresh);
       events.push({ type: 'gain', item: s.item, count: s.count });
@@ -735,13 +745,23 @@ function swing(game: Game, action: Action, prop: Prop, events: GameEvent[]): voi
     }
   }
   const t = game.world.time;
+  if (verb === 'collect' && prop.kind === 'trap') {
+    delete prop.loot;
+    prop.hits = (prop.hits ?? 0) + 1;
+    if (prop.hits >= TRAP.uses) {
+      remove(game, prop.id);
+      events.push({ type: 'removed', id: prop.id }, { type: 'broke', item: 'trap' });
+    } else events.push({ type: 'changed', id: prop.id });
+    game.action = null;
+    return;
+  }
   if (verb === 'collect') {
     delete prop.dish;
     events.push({ type: 'changed', id: prop.id });
     game.action = null;
     return;
   }
-  if (prop.kind === 'clam' || prop.kind === 'drop') {
+  if (prop.kind === 'clam' || prop.kind === 'drop' || prop.kind === 'trap') {
     remove(game, prop.id);
     events.push({ type: 'removed', id: prop.id });
     game.action = null;
@@ -797,13 +817,17 @@ function place(game: Game, action: Action, events: GameEvent[]): void {
     return;
   }
   const item = s.item;
+  const worn = s.durability;
   takeOne(inv, action.slot!);
   const id = game.nextId++;
   const t = game.world.time;
   const prop: Prop =
     kind === 'sapling'
       ? { id, kind: 'tree', stage: 'sapling', x: action.x!, z: action.z!, radius: 0, next: t + TIMES.sapling * DAY_SECONDS, species: hash(game.world.seed, id, 'species') % 3 === 0 ? 'broadleaf' : 'pine' }
-      : { id, kind, x: action.x!, z: action.z!, radius: PLACE_RADIUS[kind] * 0.9, ...(kind === 'bench' || kind === 'pot' ? {} : { fuel: FIRE[kind].start }) };
+      : kind === 'trap'
+        // Flat on the ground: she and the rabbits walk over it. A used snare remembers its catches.
+        ? { id, kind, x: action.x!, z: action.z!, radius: 0, ...(worn !== undefined && worn < TRAP.uses ? { hits: TRAP.uses - worn } : {}) }
+        : { id, kind, x: action.x!, z: action.z!, radius: PLACE_RADIUS[kind] * 0.9, ...(kind === 'campfire' || kind === 'firepit' ? { fuel: FIRE[kind].start } : {}) };
   if (item === 'pinecone') prop.species = 'pine';
   game.world.props.push(prop);
   events.push({ type: 'spend', item, count: 1 }, { type: 'added', id });

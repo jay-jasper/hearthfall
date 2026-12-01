@@ -219,6 +219,53 @@ export function nestMesh(x: number, z: number, groundY: number, id = 0): MeshDat
   return b.build();
 }
 
+/**
+ * M5 草绳套: a pegged stake, a springy twig bent down over it and a loop of grass rope laid on the
+ * ground. Sprung, the twig stands up and the loop is drawn tight round a little cream bundle.
+ */
+export function trapMesh(x: number, z: number, groundY: number, id = 0, sprung = false): MeshData {
+  const b = new MeshBuilder({ ink: 'trap' });
+  b.at(translation(x, groundY, z), () => {
+    b.setSway(0);
+    b.rotateY(u(id, 'trap') * Math.PI * 2);
+    b.scale(1.35, 1.35, 1.35);
+    b.setColor('#8a6a45').setPattern(PATTERN.bark).setInk('trap-stake');
+    limb(b, [0.16, -0.02, -0.08], [0.15, 0.24, -0.08], 0.024, 0.018);
+    b.setColor('#9c7b50').setInk('trap-twig');
+    // The bent twig (or, sprung, the twig standing straight with the rope hanging off it).
+    const arc: [number, number, number][] = sprung
+      ? [[0.15, 0.22, -0.08], [0.13, 0.42, -0.06], [0.09, 0.56, -0.02]]
+      : [[0.15, 0.22, -0.08], [0.06, 0.29, -0.02], [-0.06, 0.24, 0.04], [-0.14, 0.12, 0.07]];
+    for (let i = 0; i + 1 < arc.length; i++) limb(b, arc[i]!, arc[i + 1]!, 0.014, 0.011, 5);
+    b.setColor('#d8bf88').setPattern(PATTERN.thatch).setInk('trap-rope');
+    const tip = arc[arc.length - 1]!;
+    if (!sprung) {
+      // The loop on the grass, and the line from it up to the twig's tip.
+      const ring: [number, number, number][] = [];
+      for (let i = 0; i <= 12; i++) {
+        const a = (i / 12) * Math.PI * 2;
+        ring.push([Math.cos(a) * 0.14, 0.012, 0.06 + Math.sin(a) * 0.12]);
+      }
+      for (let i = 0; i < 12; i++) limb(b, ring[i]!, ring[i + 1]!, 0.009, 0.009, 4);
+      limb(b, [-0.13, 0.012, 0.06], tip, 0.006, 0.006, 4);
+    } else {
+      // Something caught: a round cream bundle with its ears laid back, the rope tight round it.
+      blob(b, 0, 0.1, 0.06, 0.13, 0.1, 0.15, { color: '#efe3cd', pattern: PATTERN.none, ink: 'trap-catch', segments: 12 });
+      blob(b, 0.03, 0.17, -0.06, 0.035, 0.022, 0.09, { color: '#f1e6d2', pattern: PATTERN.none, ink: 'trap-ear', segments: 8 });
+      blob(b, -0.04, 0.17, -0.05, 0.035, 0.022, 0.09, { color: '#f1e6d2', pattern: PATTERN.none, ink: 'trap-ear', segments: 8 });
+      b.setColor('#d8bf88').setPattern(PATTERN.thatch).setInk('trap-rope');
+      const ring: [number, number, number][] = [];
+      for (let i = 0; i <= 10; i++) {
+        const a = (i / 10) * Math.PI * 2;
+        ring.push([Math.cos(a) * 0.125, 0.1 + Math.sin(a) * 0.1, 0.1]);
+      }
+      for (let i = 0; i < 10; i++) limb(b, ring[i]!, ring[i + 1]!, 0.009, 0.009, 4);
+      limb(b, [0, 0.2, 0.1], tip, 0.006, 0.006, 4);
+    }
+  });
+  return b.build();
+}
+
 export interface CreaturePose {
   kind: CreatureKind;
   x: number;

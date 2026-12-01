@@ -9,7 +9,9 @@ export type ItemId =
   | 'greens' | 'egg' | 'clam' | 'roastberry' | 'roastegg' | 'roastclam' | 'pinenut'
   | 'warmstew' | 'skewer' | 'custard' | 'jelly' | 'soup' | 'porridge' | 'hodge' | 'mush' | 'rot'
   // M4: what creatures leave behind.
-  | 'morsel' | 'meat' | 'roastmorsel' | 'steak' | 'silk' | 'bristle';
+  | 'morsel' | 'meat' | 'roastmorsel' | 'steak' | 'silk' | 'bristle'
+  // M5: the 草绳套 (rabbit snare).
+  | 'trap';
 
 /** What an ingredient brings to the 咕嘟锅. */
 export type FoodTag = 'meat' | 'fruit' | 'veg' | 'egg' | 'filler';
@@ -27,7 +29,7 @@ export interface FoodDef {
 }
 
 /** What a placeable item turns into on the ground. */
-export type StructureKind = 'campfire' | 'firepit' | 'bench' | 'pot';
+export type StructureKind = 'campfire' | 'firepit' | 'bench' | 'pot' | 'trap';
 
 export interface ItemDef {
   id: ItemId;
@@ -104,6 +106,7 @@ export const ITEMS: Record<ItemId, ItemDef> = {
   steak: { id: 'steak', name: '烤肉', stack: 10, food: { hunger: 35, health: 6, mood: 4, spoil: 2, tags: { meat: 1 } }, blurb: '烤得滋滋响的大块肉。' },
   silk: { id: 'silk', name: '丝线', stack: 20, blurb: '夜爬虫留下的黏丝，搓一搓就是好线。' },
   bristle: { id: 'bristle', name: '硬鬃', stack: 20, blurb: '刺背猪背上的硬毛，又直又韧。' },
+  trap: { id: 'trap', name: '草绳套', stack: 1, durability: 4, place: 'trap', blurb: '放在跳跳兔的洞附近，人走远了兔子才会出来。套住了就回来收，一只兔子一块小肉。能套四次。' },
   rot: { id: 'rot', name: '坏掉的食物', stack: 40, fuel: 10, blurb: '放太久坏了。不能吃，丢进火里还能烧一会儿。' },
 };
 
