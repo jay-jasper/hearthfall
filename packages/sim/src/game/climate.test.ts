@@ -83,6 +83,23 @@ describe('seasons, weather and temperature', () => {
     expect(wrapped.vitals.health).toBeGreaterThanOrEqual(149);
   });
 
+  test('berry bushes stop coming back once the frost is in', () => {
+    const regrows = (time: number, ticks: number): boolean => {
+      const game = quiet();
+      game.world.time = time;
+      game.vitals.hunger = 150;
+      game.inv.body = { item: 'scarf', count: 1 };
+      game.inv.hand = { item: 'torch', count: 1, durability: 1e9 };
+      const bush = game.world.props.find((p) => p.kind === 'berry')!;
+      bush.picked = true;
+      bush.next = time + 1;
+      step(game, ticks);
+      return !bush.picked;
+    };
+    expect(regrows(2 * DAY_SECONDS + 10, sec(3))).toBe(true);
+    expect(regrows(FROST_DAY * DAY_SECONDS + 10, sec(DAY_SECONDS * 1.5))).toBe(false);
+  });
+
   test('a campfire warms her back up', () => {
     const game = quiet();
     frostEvening(game);
