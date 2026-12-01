@@ -57,7 +57,7 @@ declare global {
       props(): { id: number; kind: string; x: number; z: number }[];
       /** Dev only: creatures, and putting one somewhere (screenshots of a fight). */
       mobs(): { id: number; kind: string; x: number; y: number; z: number; state: string; hp: number; hidden: boolean; cool: number }[];
-      placeMob(id: number, x: number, z: number, angry?: number): void;
+      placeMob(id: number, x: number, z: number, angry?: number, yaw?: number): void;
       setTime(t: number): void;
       setTemp(t: number): void;
       eye(): { x: number; y: number; z: number } | null;
@@ -176,7 +176,7 @@ if (import.meta.env.DEV) {
       const col = columnAt(world, m.x, m.z);
       return { id: m.id, kind: m.kind, x: m.x, y: (col >= 0 ? world.height[col]! : 1) * CELL_H, z: m.z, state: m.state, hp: m.hp, hidden: m.hidden, cool: m.cool };
     }),
-    placeMob: (id, x, z, angry) => {
+    placeMob: (id, x, z, angry, yaw) => {
       const m = mobById(game, id);
       if (!m) return;
       m.x = x;
@@ -186,6 +186,7 @@ if (import.meta.env.DEV) {
       m.gx = x;
       m.gz = z;
       if (angry !== undefined) m.angry = angry;
+      if (yaw !== undefined) m.yaw = yaw;
     },
     setTime: (t) => {
       // Jumps the clock and settles the weather to what the sky is doing then (screenshots).

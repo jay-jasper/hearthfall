@@ -1,5 +1,5 @@
-// M4 creatures and their homes, drawn in code like everything else on the island: soft painted
-// bodies with a fuzzy rim (the `hair` pattern), a few ink groups each. Placeholder names from the
+// M4 creatures and their homes, drawn in code like everything else on the island: smooth round
+// painted bodies, a few ink groups each. Placeholder names from the
 // plan (docs/mvp-plan.md §2.10): 跳跳兔, 刺背猪, 夜爬虫 and the 丝团巢.
 //
 // Bodies are built once per kind at the origin, facing +z with feet on y = 0; each creature rides
@@ -26,86 +26,127 @@ function limb(b: MeshBuilder, a: readonly [number, number, number], to: readonly
   });
 }
 
-/** 跳跳兔: a cream puff of a rabbit with long ears and a white tail. */
+// The scene pass: they are painted clean like 小灯 (slot param b = 2: a soft wrapped light, little
+// pencil, a rim of light), with smooth round bodies (no fur fray) and faces in the same round,
+// clean, childlike manner as hers: oval eyes with a glint, a blush, soft little features.
+const FACE_INK = 65533; // small soft face marks: no inner ink ring of their own
+
+// A finely ringed sphere: the props' seven-ring blob shows each ring as a pale band and a crease
+// line on a body this size seen close; these are smooth from any side.
+const SPHERE: readonly (readonly [number, number])[] = Array.from({ length: 17 }, (_, i) => {
+  const t = -Math.PI / 2 + (i / 16) * Math.PI;
+  return [Math.abs(Math.cos(t)) < 1e-9 ? 0 : Math.cos(t), Math.sin(t)] as const;
+});
+
+/** One smooth round part, painted plain. */
+function ball(b: MeshBuilder, x: number, y: number, z: number, rx: number, ry: number, rz: number, color: string, ink: string, segments = 18): void {
+  b.setColor(color).setPattern(PATTERN.none).setInk(ink).setSway(0);
+  b.at(translation(x, y, z), () => {
+    b.scale(rx, ry, rz);
+    b.lathe(SPHERE, { segments, smooth: true });
+  });
+}
+
+/** A face mark (eye, glint, blush) with the soft ink id. */
+function mark(b: MeshBuilder, x: number, y: number, z: number, rx: number, ry: number, rz: number, color: string, segments = 10): void {
+  b.setColor(color).setPattern(PATTERN.none).setInkId(FACE_INK).setSway(0);
+  b.at(translation(x, y, z), () => {
+    b.scale(rx, ry, rz);
+    b.lathe(SPHERE, { segments, smooth: true });
+  });
+}
+
+/** An eye: a dark oval, a big glint high on one side and a small one low on the other. */
+function eye(b: MeshBuilder, x: number, y: number, z: number, r: number, color = '#2b211e'): void {
+  mark(b, x, y, z, r * 0.8, r, r * 0.45, color, 12);
+  mark(b, x + r * 0.28, y + r * 0.4, z + r * 0.38, r * 0.3, r * 0.3, r * 0.14, '#fffaf0', 8);
+  mark(b, x - r * 0.3, y - r * 0.42, z + r * 0.36, r * 0.14, r * 0.14, r * 0.08, '#fffaf0', 6);
+}
+
+/** 跳跳兔: a cream puff of a rabbit with long ears, a white tail, round eyes and pink cheeks. */
 export function rabbitMesh(): MeshData {
   const b = new MeshBuilder({ ink: 'rabbit' });
-  const fur = '#eadfca';
-  blob(b, 0, 0.15, -0.03, 0.13, 0.12, 0.16, { color: fur, pattern: PATTERN.hair, ink: 'rabbit-body', segments: 14 });
-  blob(b, 0, 0.27, 0.11, 0.092, 0.085, 0.095, { color: '#efe5d2', pattern: PATTERN.hair, ink: 'rabbit-head', segments: 12 });
-  // Haunches, a little darker, so the hop reads.
+  const fur = '#f1e6d2';
+  ball(b, 0, 0.15, -0.03, 0.135, 0.125, 0.155, fur, 'rabbit-body', 22);
+  ball(b, 0, 0.285, 0.105, 0.105, 0.097, 0.1, '#f5ecdb', 'rabbit-head', 22);
   for (const s of [-1, 1]) {
-    blob(b, s * 0.085, 0.09, -0.07, 0.05, 0.065, 0.09, { color: '#ddcfb5', pattern: PATTERN.hair, ink: 'rabbit-leg', segments: 10 });
-    blob(b, s * 0.05, 0.03, 0.08, 0.025, 0.03, 0.04, { color: '#ddcfb5', pattern: PATTERN.none, ink: 'rabbit-paw', segments: 8 });
-    // Ears: tall and soft, leaning back, pink inside.
-    b.at(translation(s * 0.04, 0.33, 0.09), () => {
-      b.rotateZ(-s * 0.18);
+    // Haunches, a touch warmer, so the hop reads.
+    ball(b, s * 0.088, 0.09, -0.07, 0.052, 0.066, 0.09, '#e8d9bf', 'rabbit-leg', 14);
+    ball(b, s * 0.05, 0.03, 0.08, 0.027, 0.03, 0.042, '#e8d9bf', 'rabbit-paw', 10);
+    // Ears: tall and soft, leaning back, pink inside, round at the tip.
+    b.at(translation(s * 0.045, 0.355, 0.085), () => {
+      b.rotateZ(-s * 0.2);
       b.rotateX(-0.35);
-      blob(b, 0, 0.09, 0, 0.03, 0.1, 0.022, { color: fur, pattern: PATTERN.hair, ink: 'rabbit-ear', segments: 10 });
-      blob(b, 0, 0.09, 0.012, 0.016, 0.075, 0.012, { color: '#e8b7ae', pattern: PATTERN.none, ink: 'rabbit-ear-in', segments: 8 });
+      ball(b, 0, 0.09, 0, 0.034, 0.1, 0.024, fur, 'rabbit-ear', 14);
+      mark(b, 0, 0.09, 0.016, 0.018, 0.074, 0.01, '#f0b9b2', 10);
     });
-    blob(b, s * 0.05, 0.29, 0.185, 0.013, 0.015, 0.01, { color: '#2e2622', pattern: PATTERN.none, ink: 'rabbit-eye', segments: 6 });
+    eye(b, s * 0.047, 0.297, 0.19, 0.019);
+    mark(b, s * 0.068, 0.262, 0.172, 0.022, 0.013, 0.008, '#f4b3a8', 10);
   }
-  blob(b, 0, 0.25, 0.2, 0.016, 0.012, 0.012, { color: '#d99a92', pattern: PATTERN.none, ink: 'rabbit-nose', segments: 6 });
-  blob(b, 0, 0.18, -0.19, 0.05, 0.05, 0.045, { color: '#fbf8f0', pattern: PATTERN.hair, ink: 'rabbit-tail', segments: 8 });
+  mark(b, 0, 0.266, 0.205, 0.013, 0.01, 0.009, '#e3958c', 8);
+  ball(b, 0, 0.18, -0.19, 0.052, 0.05, 0.046, '#fffcf5', 'rabbit-tail', 12);
   return b.build();
 }
 
 /** 刺背猪: a round brown boar with a ridge of stiff dark bristles, a pink snout and two small tusks. */
 export function boarMesh(): MeshData {
   const b = new MeshBuilder({ ink: 'boar' });
-  const hide = '#8c644a';
-  blob(b, 0, 0.36, -0.02, 0.25, 0.22, 0.36, { color: hide, pattern: PATTERN.hair, ink: 'boar-body', segments: 16 });
-  blob(b, 0, 0.36, 0.33, 0.16, 0.15, 0.16, { color: '#946b50', pattern: PATTERN.hair, ink: 'boar-head', segments: 14 });
-  blob(b, 0, 0.31, 0.49, 0.075, 0.065, 0.05, { color: '#c48d77', pattern: PATTERN.none, ink: 'boar-snout', segments: 10 });
+  const hide = '#9a6c4c';
+  ball(b, 0, 0.36, -0.02, 0.255, 0.225, 0.36, hide, 'boar-body', 24);
+  ball(b, 0, 0.37, 0.32, 0.17, 0.16, 0.165, '#a37455', 'boar-head', 22);
+  ball(b, 0, 0.31, 0.485, 0.08, 0.068, 0.052, '#d79c86', 'boar-snout', 16);
   for (const s of [-1, 1]) {
-    blob(b, s * 0.028, 0.315, 0.535, 0.012, 0.016, 0.008, { color: '#5b3d34', pattern: PATTERN.none, ink: 'boar-nostril', segments: 6 });
-    b.setColor('#f1e8d6').setPattern(PATTERN.none).setInk('boar-tusk').setSway(0);
-    limb(b, [s * 0.06, 0.27, 0.47], [s * 0.085, 0.34, 0.53], 0.016, 0.004);
-    blob(b, s * 0.075, 0.42, 0.44, 0.016, 0.018, 0.012, { color: '#2a211d', pattern: PATTERN.none, ink: 'boar-eye', segments: 6 });
+    mark(b, s * 0.03, 0.315, 0.532, 0.013, 0.017, 0.008, '#6a463b', 8);
+    b.setColor('#f6eedf').setPattern(PATTERN.none).setInk('boar-tusk').setSway(0);
+    limb(b, [s * 0.06, 0.27, 0.47], [s * 0.085, 0.34, 0.53], 0.017, 0.007);
+    eye(b, s * 0.078, 0.42, 0.452, 0.024);
+    mark(b, s * 0.11, 0.35, 0.445, 0.03, 0.017, 0.01, '#d98f7a', 10);
     // Ears, pricked and a little floppy at the tip.
-    b.at(translation(s * 0.1, 0.49, 0.3), () => {
+    b.at(translation(s * 0.1, 0.5, 0.3), () => {
       b.rotateZ(-s * 0.5);
-      blob(b, 0, 0.04, 0, 0.04, 0.06, 0.02, { color: '#7d573f', pattern: PATTERN.hair, ink: 'boar-ear', segments: 8 });
+      ball(b, 0, 0.04, 0, 0.042, 0.062, 0.022, '#8a5f43', 'boar-ear', 12);
     });
-    // Short stout legs.
+    // Short stout legs, round hooves.
     for (const z of [-0.2, 0.18]) {
-      b.setColor('#5e4232').setPattern(PATTERN.none).setInk('boar-leg').setSway(0);
-      limb(b, [s * 0.14, 0.24, z], [s * 0.15, 0.0, z + 0.01], 0.055, 0.045, 8);
+      b.setColor('#6b4a37').setPattern(PATTERN.none).setInk('boar-leg').setSway(0);
+      limb(b, [s * 0.14, 0.24, z], [s * 0.15, 0.03, z + 0.01], 0.058, 0.05, 10);
+      ball(b, s * 0.15, 0.03, z + 0.015, 0.052, 0.034, 0.056, '#4f372a', 'boar-hoof', 12);
     }
   }
-  // The ridge of bristles that gives it its name.
-  b.setColor('#4a372b').setPattern(PATTERN.none).setInk('boar-bristle').setSway(0);
-  for (let i = 0; i < 9; i++) {
-    const z = 0.3 - i * 0.075;
-    const y = 0.54 + Math.sin((i / 8) * Math.PI) * 0.045;
+  // The ridge of bristles that gives it its name: fewer, thicker, rounder tufts.
+  b.setColor('#553f31').setPattern(PATTERN.none).setInk('boar-bristle').setSway(0);
+  for (let i = 0; i < 7; i++) {
+    const z = 0.28 - i * 0.085;
+    const y = 0.55 + Math.sin((i / 6) * Math.PI) * 0.045;
     const lean = -0.35 - i * 0.05;
     for (const s of [-1, 0, 1]) {
-      if (s !== 0 && (i === 0 || i === 8)) continue;
-      const h = 0.1 + u(i, s, 'bristle') * 0.05 - Math.abs(s) * 0.03;
-      limb(b, [s * 0.05, y - Math.abs(s) * 0.02, z], [s * 0.09, y + h, z + Math.sin(lean) * h], 0.018, 0.003, 5);
+      if (s !== 0 && (i === 0 || i === 6)) continue;
+      const h = 0.085 + u(i, s, 'bristle') * 0.04 - Math.abs(s) * 0.025;
+      limb(b, [s * 0.05, y - Math.abs(s) * 0.02, z], [s * 0.085, y + h, z + Math.sin(lean) * h], 0.024, 0.009, 7);
     }
   }
   b.setColor(hide).setPattern(PATTERN.none).setInk('boar-tail');
-  limb(b, [0, 0.42, -0.37], [0.03, 0.47, -0.45], 0.015, 0.008, 5);
+  limb(b, [0, 0.42, -0.37], [0.03, 0.47, -0.45], 0.016, 0.01, 6);
   return b.build();
 }
 
-/** 夜爬虫: a plum-dark crawler, round abdomen, eight thin bent legs, a cluster of warm eyes. */
+/** 夜爬虫: a plum crawler, round abdomen, eight thin bent legs, a cluster of warm eyes. */
 export function crawlerMesh(): MeshData {
   const b = new MeshBuilder({ ink: 'crawler' });
-  blob(b, 0, 0.22, -0.13, 0.19, 0.16, 0.22, { color: '#4b3a55', pattern: PATTERN.hair, ink: 'crawler-body', segments: 14 });
+  ball(b, 0, 0.23, -0.13, 0.195, 0.165, 0.22, '#574470', 'crawler-body', 22);
   // A paler mark on the back, like a smudge of chalk.
-  blob(b, 0, 0.36, -0.15, 0.08, 0.025, 0.1, { color: '#8a7896', pattern: PATTERN.none, ink: 'crawler-mark', segments: 10 });
-  blob(b, 0, 0.19, 0.11, 0.12, 0.1, 0.12, { color: '#3e3148', pattern: PATTERN.hair, ink: 'crawler-head', segments: 12 });
-  // Eyes: two big, two small, warm and self-lit so they read at night.
-  for (const [x, y, r] of [[-0.045, 0.24, 0.026], [0.045, 0.24, 0.026], [-0.085, 0.21, 0.015], [0.085, 0.21, 0.015]] as const) {
-    blob(b, x, y, 0.215, r, r, r * 0.8, { color: '#ffc76a', pattern: PATTERN.glow, ink: 'crawler-eye', segments: 8 });
+  mark(b, 0, 0.375, -0.15, 0.08, 0.024, 0.1, '#9b88aa', 14);
+  ball(b, 0, 0.2, 0.11, 0.125, 0.105, 0.12, '#4a3a5c', 'crawler-head', 20);
+  // Eyes: two big, two small, warm and self-lit so they read at night, each with a glint.
+  for (const [x, y, r] of [[-0.047, 0.25, 0.03], [0.047, 0.25, 0.03], [-0.088, 0.215, 0.016], [0.088, 0.215, 0.016]] as const) {
+    blob(b, x, y, 0.215, r * 0.85, r, r * 0.7, { color: '#ffc76a', pattern: PATTERN.glow, ink: 'crawler-eye', segments: 12 });
+    if (r > 0.02) mark(b, x + r * 0.3, y + r * 0.38, 0.215 + r * 0.55, r * 0.3, r * 0.3, r * 0.14, '#fffaf0', 8);
   }
-  // Fangs.
-  b.setColor('#d9cfc0').setPattern(PATTERN.none).setInk('crawler-fang').setSway(0);
-  for (const s of [-1, 1]) limb(b, [s * 0.03, 0.14, 0.2], [s * 0.025, 0.08, 0.23], 0.012, 0.003, 5);
+  // Fangs, small and round-tipped.
+  b.setColor('#e3d9ca').setPattern(PATTERN.none).setInk('crawler-fang').setSway(0);
+  for (const s of [-1, 1]) limb(b, [s * 0.03, 0.15, 0.205], [s * 0.026, 0.1, 0.232], 0.012, 0.006, 6);
   // Legs: up to a knee, then down to the ground, splayed.
-  b.setColor('#33283b').setPattern(PATTERN.none).setInk('crawler-leg').setSway(0);
+  b.setColor('#3d304a').setPattern(PATTERN.none).setInk('crawler-leg').setSway(0);
   for (const s of [-1, 1]) {
     for (let i = 0; i < 4; i++) {
       const z = 0.17 - i * 0.075;
@@ -113,8 +154,8 @@ export function crawlerMesh(): MeshData {
       const hip: [number, number, number] = [s * 0.09, 0.19, z];
       const knee: [number, number, number] = [s * 0.25, 0.33, z + Math.sin(fan) * 0.12];
       const foot: [number, number, number] = [s * 0.36, 0.0, z + Math.sin(fan) * 0.24];
-      limb(b, hip, knee, 0.018, 0.014, 5);
-      limb(b, knee, foot, 0.014, 0.007, 5);
+      limb(b, hip, knee, 0.02, 0.016, 6);
+      limb(b, knee, foot, 0.016, 0.009, 6);
     }
   }
   return b.build();

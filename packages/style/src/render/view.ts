@@ -748,7 +748,8 @@ export function createIslandView(canvas: HTMLCanvasElement, opts: IslandOptions 
       }
       const y = renderHeightAt(heights, dims, c.x, c.z);
       slots.setMatrix(slot, creatureMatrix({ ...c, y }));
-      slots.setParams(slot, 1, 1, Math.max(c.flash * 0.45, c.fade), 0);
+      // b = 2: painted clean, like 小灯 (and, being alive, no snow settles on them).
+      slots.setParams(slot, 1, 2, Math.max(c.flash * 0.45, c.fade), 0);
     }
     for (const [id, slot] of creatureSlots) {
       if (seen.has(id)) continue;
