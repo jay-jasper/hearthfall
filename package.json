@@ -9,6 +9,7 @@
   "scripts": {
     "dev": "pnpm --filter @hearthfall/game dev",
     "build": "pnpm --filter @hearthfall/game build",
+    "build:single": "pnpm --filter @hearthfall/game build:single",
     "check": "pnpm -r typecheck && pnpm lint && pnpm -r test && pnpm analytics:check",
     "lint": "eslint . --max-warnings 0",
     "analytics:check": "node tools/no-analytics.mjs",
