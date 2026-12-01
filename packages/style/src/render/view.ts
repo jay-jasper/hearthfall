@@ -12,7 +12,9 @@ import type { Mat4 } from '@/core/mat4';
 import { benchMesh, berryBushMesh, broadleafMesh, clamMesh, dropMesh, firepitMesh, hearthMesh, heldToolMesh, pineMesh, potMesh, rockMesh, saplingMesh, stumpMesh, type HeldTool, type PotState } from '@/island/props';
 import { compose, scaling, translation } from '@/core/mat4';
 import { chunkMesh, islandHeights, lookout, renderHeightAt, treeSites, tuftMesh } from '@/island/terrain';
-import { CLEAR, SUMMER } from '@/life/season';
+import { seasonAt, type WeatherSignal } from '@/life/season';
+import { createPrecip } from './precip';
+import type { CameraFrame } from './camera';
 import type { DayPart } from '@/life/api';
 import { partPhases, timeAt } from '@/life/signals';
 import { GRADE, LOOK } from '@/style/look';
@@ -83,6 +85,20 @@ export interface IslandCreature {
   flash: number;
   /** 0–1: fading out after it falls. */
   fade: number;
+}
+
+/**
+ * M4: the season and the weather, as the sim has them. `year` is a position in the upstream year
+ * (0 spring, 0.25 summer, 0.5 autumn, 0.75 winter); the page maps its days onto it.
+ */
+export interface IslandClimate {
+  year: number;
+  /** Falling now, 0–1. */
+  rain: number;
+  snow: number;
+  /** Settled snow and wet ground, 0–1. */
+  cover: number;
+  wet: number;
 }
 
 /** What the composite needs to paint survival (all 0 by day with nothing wrong). */
@@ -161,6 +177,8 @@ export interface IslandView {
   setHeld(tool: HeldTool | null): void;
   /** M4: the creatures near enough to see (the page culls; hidden ones are left out). */
   setCreatures(list: readonly IslandCreature[]): void;
+  /** M4: season and weather (the tree colours, bare branches, settled snow, rain and snow falling). */
+  setClimate(climate: IslandClimate): void;
   setGhost(ghost: IslandGhost | null): void;
   cyclePart(): DayPart;
   drag(dx: number, dy: number): void;
@@ -637,6 +655,7 @@ export function createIslandView(canvas: HTMLCanvasElement, opts: IslandOptions 
   const heroSlots = new Map<string, number>();
   for (const part of heroParts()) {
     const slot = slots.alloc(true);
+    slots.setParams(slot, 1, 1, 0, 0); // b = 1: living, no snow settles
     heroSlots.set(part.name, slot);
     heroPool.pool.put(part.name, 1, part.mesh, slot);
   }
@@ -645,6 +664,7 @@ export function createIslandView(canvas: HTMLCanvasElement, opts: IslandOptions 
   for (const tool of ['axe', 'pickaxe', 'torch', 'spear'] as const) {
     const slot = slots.alloc(true);
     toolSlots.set(tool, slot);
+    slots.setParams(slot, 1, 1, 0, 0);
     slots.setVisible(slot, false);
     heroPool.pool.put(`held-${tool}`, 1, heldToolMesh(tool), slot);
   }
@@ -666,6 +686,28 @@ export function createIslandView(canvas: HTMLCanvasElement, opts: IslandOptions 
   world.add(heroRim);
   heroPool.sync();
   heroRim.visible = true;
+
+  // M4 seasons and weather: the upstream season code in the surface shader, and its falling rain
+  // and snow drawn over the finished page with the perspective eye.
+  let climate: IslandClimate = { year: 0.42, rain: 0, snow: 0, cover: 0, wet: 0 };
+  const precipCanvas = { value: new THREE.Vector2(1, 1) };
+  const precip = createPrecip(
+    {
+      tHeight: surfaceUniforms.tHeight,
+      tDepth: cutUniforms.tDepth as { value: THREE.Texture },
+      uMap: surfaceUniforms.uMap,
+      uMapRange: surfaceUniforms.uMapRange,
+      uZOrigin: surfaceUniforms.uZOrigin,
+      uZAxis: surfaceUniforms.uZAxis,
+      uCanvas: precipCanvas,
+      uFocal: surfaceUniforms.uFocal,
+      uClip: surfaceUniforms.uClip,
+    },
+    false,
+    pixelRatio,
+  );
+  precip.perspective({ PERSP: 1 });
+  let precipOn = false;
 
   // M4 creatures: one pool, one slot each, the body built once per kind and copied in by id.
   const creaturePool = new PoolMesh(surfaceMaterial, dummy, false);
@@ -691,7 +733,7 @@ export function createIslandView(canvas: HTMLCanvasElement, opts: IslandOptions 
       }
       const y = renderHeightAt(heights, dims, c.x, c.z);
       slots.setMatrix(slot, creatureMatrix({ ...c, y }));
-      slots.setParams(slot, 1, 0, Math.max(c.flash * 0.45, c.fade), 0);
+      slots.setParams(slot, 1, 1, Math.max(c.flash * 0.45, c.fade), 0);
     }
     for (const [id, slot] of creatureSlots) {
       if (seen.has(id)) continue;
@@ -793,7 +835,7 @@ export function createIslandView(canvas: HTMLCanvasElement, opts: IslandOptions 
     for (const [name, slot] of heroSlots) {
       const matrix = matrices[name as keyof typeof matrices];
       if (matrix) slots.setMatrix(slot, matrix);
-      if (ghost !== ghostNow) slots.setParams(slot, 1, 0, ghost * 0.62, 0);
+      if (ghost !== ghostNow) slots.setParams(slot, 1, 1, ghost * 0.62, 0);
     }
     ghostNow = ghost;
     for (const [tool, slot] of toolSlots) {
@@ -886,6 +928,9 @@ export function createIslandView(canvas: HTMLCanvasElement, opts: IslandOptions 
       held = tool;
     },
     setCreatures,
+    setClimate(c) {
+      climate = c;
+    },
     groundPoint(x, y) {
       if (!eyeNow || width < 1) return null;
       const hit = eyeRay(eyeNow, x, y, width, height);
@@ -987,7 +1032,20 @@ export function createIslandView(canvas: HTMLCanvasElement, opts: IslandOptions 
       applyEye(persp, eye, width, height);
       eyeNow = eye;
       const timeSignal = timeAt(phase01, seconds);
-      const grade = seasonGrade(gradeAt(timeSignal), seasonFrame(SUMMER, CLEAR));
+      const weatherNow: WeatherSignal = {
+        kind: climate.snow > 0.01 ? 'snow' : climate.rain > 0.01 ? 'rain' : 'clear',
+        rain: climate.rain,
+        snow: climate.snow,
+        cloud: Math.max(climate.rain, climate.snow) * 0.7,
+        fog: 0,
+        gust: 0,
+        cover: climate.cover,
+        thaw: 0,
+        wet: climate.wet,
+        flash: 0,
+      };
+      const seasonNow = seasonFrame(seasonAt(climate.year), weatherNow);
+      const grade = seasonGrade(gradeAt(timeSignal), seasonNow);
       const strength = fireNow ? Math.max(0, Math.min(1, fireNow.strength)) : 0;
       cutUniforms.tDepth.value = town.depth;
       cutUniforms.uScreen.value.set(town.draw.width, town.draw.height);
@@ -1010,9 +1068,14 @@ export function createIslandView(canvas: HTMLCanvasElement, opts: IslandOptions 
         }
       }
       fireEffects.update(seconds, grade.glow, persp, fireNow && fireNow.flame !== false ? 0.45 + 0.55 * strength : 0, seeThrough);
-      const paper = paperOf(seasonFrame(SUMMER, CLEAR));
+      const paper = paperOf(seasonNow);
       const su = surfaceUniforms;
       su.uTime.value = seconds;
+      su.uSeasonOn.value = seasonNow.on ? 1 : 0;
+      su.uSeason.value.set(...seasonNow.season);
+      su.uTrees.value.set(...seasonNow.trees);
+      su.uSnow.value.set(...seasonNow.snow);
+      su.uWet.value.set(...seasonNow.wet);
       su.uSway.value = LOOK.sway;
       su.uPx.value = pixelRatio;
       su.uFocal.value = eye.focal;
@@ -1121,6 +1184,21 @@ export function createIslandView(canvas: HTMLCanvasElement, opts: IslandOptions 
       renderer.setRenderTarget(null);
       renderer.render(postScene, postCamera);
       renderer.render(effectScene, persp);
+      precipCanvas.value.set(town.draw.width, town.draw.height);
+      precipOn = precip.update({
+        // Fly-mode framing (the eye below); the orbit frame is not read then.
+        frame: { target: [focus.x, focus.y, focus.z], right: eye.right, up: eye.up, forward: eye.forward, eye: eye.eye, halfW: 10, halfH: 6 } as CameraFrame,
+        rain: climate.rain,
+        snow: climate.snow,
+        wind: { dirX: 0.55, dirZ: 0.25, strength: 0.35 + 0.4 * climate.snow },
+        grade,
+        night: survival.night,
+        seconds,
+        dt,
+        eye: { at: eye.eye, forward: eye.forward },
+        pixelRatio,
+      });
+      if (precipOn) renderer.render(precip.scene, persp);
 
       return { visibleChunks: chosen.size, chunkTotal: chunksX * chunksZ, builtChunks: builtKeys.size, fps, part, bootMs };
     },
@@ -1165,6 +1243,7 @@ export function createIslandView(canvas: HTMLCanvasElement, opts: IslandOptions 
       noiseTex.dispose();
       heroPool.dispose();
       creaturePool.dispose();
+      precip.dispose();
       rimMaterial.dispose();
       surfaceMaterial.dispose();
       heightMaterial.dispose();

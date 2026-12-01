@@ -1005,7 +1005,8 @@ void main(){
 
     // Seasons: autumn leaves, wet ground, settled snow.
     float snowAmt = 0.0;
-    if (uSeasonOn > 0.5) col = seasonSurface(col, n, s, pat, top, pen, hatchable, snowAmt);
+    // Slot param b (vParams.y) marks the living (小灯, creatures): no snow settles on them.
+    if (uSeasonOn > 0.5 && vParams.y < 0.5) col = seasonSurface(col, n, s, pat, top, pen, hatchable, snowAmt);
 
     // ── pencil hatching in the shade, laid on the surface itself (see hatchLayer): it stays put when
     //    the view pans, orbits or zooms.

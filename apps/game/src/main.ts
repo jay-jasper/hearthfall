@@ -2,12 +2,15 @@ import {
   DAY_SECONDS,
   ITEMS,
   MIST,
+  FROST_DAY,
   MOBS,
   falling,
   isHostile,
   mobById,
   nearestMob,
   pickMob,
+  skyAt,
+  spellOf,
   swingTime,
   addItem,
   bagSize,
@@ -57,6 +60,10 @@ declare global {
       placeMob(id: number, x: number, z: number, angry?: number): void;
       setTime(t: number): void;
       setTemp(t: number): void;
+      eye(): { x: number; y: number; z: number } | null;
+      spell(day: number): { kind: string; from: number; to: number } | null;
+      /** Dev only: where a world point lands on the canvas (hover screenshots). */
+      screenOf(x: number, y: number, z: number): { x: number; y: number } | null;
       probeGpu(n?: number): { sceneMs: number; postMs: number };
       /** Dev only: what the game would do, for scripted walk-throughs. */
       send(command: Command): void;
@@ -178,10 +185,34 @@ if (import.meta.env.DEV) {
       if (angry !== undefined) m.angry = angry;
     },
     setTime: (t) => {
+      // Jumps the clock and settles the weather to what the sky is doing then (screenshots).
       world.time = t;
+      const sky = skyAt(world.seed, t);
+      game.weather = { kind: sky, amount: sky === 'clear' ? 0 : 1 };
     },
+    eye: () => view.eye(),
     setTemp: (t) => {
       game.temp = t;
+    },
+    spell: (day) => spellOf(world.seed, day),
+    screenOf: (x, y, z) => {
+      // Search the canvas for the pixel whose ray passes nearest the point (coarse, then fine).
+      let best: { x: number; y: number; d: number } | null = null;
+      const rect = canvas.getBoundingClientRect();
+      const test = (px: number, py: number): void => {
+        const r = view.ray(px, py);
+        if (!r) return;
+        const ox = x - r.ox, oy = y - r.oy, oz = z - r.oz;
+        const t = ox * r.dx + oy * r.dy + oz * r.dz;
+        const d = Math.hypot(ox - r.dx * t, oy - r.dy * t, oz - r.dz * t);
+        if (!best || d < best.d) best = { x: px, y: py, d };
+      };
+      for (let py = 0; py < rect.height; py += 24) for (let px = 0; px < rect.width; px += 24) test(px, py);
+      const b0 = best as { x: number; y: number; d: number } | null;
+      if (!b0) return null;
+      for (let py = b0.y - 24; py <= b0.y + 24; py += 3) for (let px = b0.x - 24; px <= b0.x + 24; px += 3) test(px, py);
+      const b = best as { x: number; y: number; d: number } | null;
+      return b ? { x: b.x, y: b.y } : null;
     },
     probeGpu: (n) => view.probeGpu(n),
     send,
@@ -495,6 +526,19 @@ const drawCreatures = (dt: number, now: number): void => {
   view.setCreatures(list);
 };
 
+// M4: the sim's days on the upstream year. Summer for the first four days, the leaves turning and
+// falling through days 5–6, winter from the frost on day 7; snow settles over two minutes once the
+// first frost snow begins (15 s into day 7), and stays.
+const climateOf = (): Parameters<typeof view.setClimate>[0] => {
+  const days = world.time / DAY_SECONDS;
+  const lerp = (a: number, b: number, t: number): number => a + (b - a) * Math.min(1, Math.max(0, t));
+  const year = days < 4 ? 0.42 : days < FROST_DAY ? lerp(0.42, 0.72, (days - 4) / (FROST_DAY - 4)) : lerp(0.72, 0.8, (days - FROST_DAY) * 2);
+  const sinceFrost = world.time - FROST_DAY * DAY_SECONDS - 15;
+  const t = Math.min(1, Math.max(0, sinceFrost / 120));
+  const rain = falling(game.weather, 'rain');
+  return { year, rain, snow: falling(game.weather, 'snow'), cover: 0.9 * t * t * (3 - 2 * t), wet: rain * 0.8 };
+};
+
 /** Camera yaw (degrees) the view is swinging to, so a worked prop is not between it and 小灯. */
 let swingTo: number | null = null;
 
@@ -594,6 +638,7 @@ const frame = (now: number): void => {
     near: Math.min(1, game.mist / MIST.push),
     low: smooth(110, 30, game.vitals.mood),
   });
+  view.setClimate(climateOf());
   vitalsHud.update(game);
   if (game.over) showOver(overlay, Math.floor(world.time / DAY_SECONDS) + 1);
   view.setPhase(((world.time % DAY_SECONDS) + DAY_SECONDS) % DAY_SECONDS / DAY_SECONDS);

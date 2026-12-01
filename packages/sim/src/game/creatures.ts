@@ -142,6 +142,9 @@ function findSpot(game: Game, biomes: readonly number[], away: number, salt: str
     const z = Math.floor(i / w.sizeX) + 0.5;
     if (dist(x, z, game.spawn.x, game.spawn.z) < away) continue;
     if (w.props.some((p) => Math.abs(p.x - x) < 1.4 && Math.abs(p.z - z) < 1.4)) continue;
+    // Homes and herds keep well apart, so each has its own patch.
+    if (w.props.some((p) => (p.kind === 'nest' || p.kind === 'burrow') && Math.hypot(p.x - x, p.z - z) < 8)) continue;
+    if (game.herds.some((h) => Math.hypot(h.x - x, h.z - z) < 8)) continue;
     return { x, z };
   }
   return null;
