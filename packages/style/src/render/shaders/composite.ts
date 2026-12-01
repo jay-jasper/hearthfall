@@ -786,7 +786,7 @@ void main(){
       } else if (hereHair > 0.5 && ow > 0.0) {
         // inside, at the edge: the hair itself thins, letting the background through a little
         float a = cover * (0.1 + 0.4 * (1.0 - strand));
-        g = mix(g, gradeFlat(oc / ow, 0.8), a * 0.3);
+        g = mix(g, gradeFlat(oc / ow, 0.8), a * 0.15);
       }
     }
   }

@@ -456,7 +456,7 @@ void main(){
   vec3 base = vCol;
   // Hair: each lock keeps only part of its own tone, so the head reads as one mass of hair with
   // light in it, not a heap of separate curls.
-  if (pat == 30) base = mix(base, vec3(0.2, 0.1, 0.05), 0.42);
+  if (pat == 30) base = mix(base, vec3(0.2, 0.1, 0.05), 0.2);
   float pen = 0.0;      // pencil mark, drawn toward the ink colour
   float glow = 0.0;     // self-lit amount, kept out of the night grade
   float hatchable = 1.0;

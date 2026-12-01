@@ -17,8 +17,6 @@ const TUNIC = '#f4ecdc';
 const VEST = '#d77b42';
 const VEST_LIGHT = '#e69652';
 const HAIR = '#6f4b33';
-const HAIR_LIGHT = '#8b6242';
-const HAIR_SHEEN = '#a27855';
 const EYE = '#241c18';
 const CHEEK = '#e89988';
 const SHORTS = '#66765e';
@@ -79,20 +77,64 @@ function ellipsoidFine(b: MeshBuilder, x: number, y: number, z: number, rx: numb
   });
 }
 
-// A lock of hair: a soft teardrop that swells near the root and tapers to a point.
-const LOCK: readonly (readonly [number, number])[] = [[0, -0.1], [0.7, 0.02], [1, 0.24], [0.97, 0.48], [0.76, 0.7], [0.44, 0.88], [0.16, 0.97], [0, 1]];
+type V3 = [number, number, number];
+const sub = (a: V3, b: V3): V3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const add = (a: V3, b: V3): V3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+const mul = (a: V3, k: number): V3 => [a[0] * k, a[1] * k, a[2] * k];
+const dot3 = (a: V3, b: V3): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const cross3 = (a: V3, b: V3): V3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const norm3 = (a: V3): V3 => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
+const mixHex = (a: string, b: string, t: number): [number, number, number] => {
+  const p = (h: string, k: number): number => Number.parseInt(h.slice(1 + k * 2, 3 + k * 2), 16);
+  return [0, 1, 2].map((k) => Math.round(p(a, k) + (p(b, k) - p(a, k)) * t)) as [number, number, number];
+};
 
-/** A tapered lock from `root` along unit `dir`, `len` long, `w` wide, slightly flattened. */
-function lock(b: MeshBuilder, root: readonly [number, number, number], dir: readonly [number, number, number], len: number, w: number, color: string): void {
-  const alpha = Math.acos(Math.max(-1, Math.min(1, dir[1])));
-  const beta = Math.atan2(-dir[2], dir[0]);
-  b.setColor(color).setPattern(PATTERN.hair).setInkId(SOFT_HAIR_INK).setSway(0);
-  b.at(translation(root[0], root[1], root[2]), () => {
-    b.rotateY(beta);
-    b.rotateZ(-alpha);
-    b.scale(w, len, w * 0.7);
-    b.lathe(LOCK, { segments: 10, smooth: true });
-  });
+/**
+ * A lock of curly hair: a flattened, tapering ribbon swept along `path` (points from the root to the
+ * tip, lying over the head), `w` wide at its fullest. Its colour runs dark at the root, light along
+ * the middle of its back where the light catches it, and dark again at the tip, so neighbouring locks
+ * read apart by tone alone (the soft hair id draws no lines between them). `out` is the head's
+ * outward direction at each point, which the ribbon's flat side faces.
+ */
+function curlLock(b: MeshBuilder, path: readonly V3[], out: readonly V3[], w: number, dark: string, light: string): void {
+  const n = path.length, sides = 7;
+  b.setPattern(PATTERN.hair).setInkId(SOFT_HAIR_INK).setSway(0);
+  const rings: { p: V3; n: V3; c: [number, number, number] }[][] = [];
+  for (let k = 0; k < n; k++) {
+    const s = k / (n - 1);
+    const t = norm3(sub(path[Math.min(n - 1, k + 1)]!, path[Math.max(0, k - 1)]!));
+    const o0 = out[k]!;
+    const nrm = norm3(sub(o0, mul(t, dot3(o0, t)))); //   the ribbon's back, facing out
+    const side = norm3(cross3(t, nrm));
+    // full a little after the root, tapering to a fine point
+    const width = w * Math.pow(Math.sin(Math.PI * Math.min(1, 0.18 + s * 0.86)), 0.75) * (s > 0.98 ? 0.15 : 1);
+    const thick = width * 0.6;
+    const ring: { p: V3; n: V3; c: [number, number, number] }[] = [];
+    for (let q = 0; q < sides; q++) {
+      const a = (q / sides) * Math.PI * 2;
+      const ca = Math.cos(a), sa = Math.sin(a);
+      const p = add(path[k]!, add(mul(side, ca * width), mul(nrm, sa * thick)));
+      const nn = norm3(add(mul(side, ca / Math.max(width, 1e-4)), mul(nrm, sa / Math.max(thick, 1e-4))));
+      // light along the back (sa > 0) and the middle of the lock; dark at the root, the tip, underneath
+      const along = Math.sin(Math.PI * Math.min(1, s * 1.15));
+      const back = Math.max(0, sa);
+      ring.push({ p, n: nn, c: mixHex(dark, light, Math.min(1, along * (0.15 + 0.85 * back * back * back))) });
+    }
+    rings.push(ring);
+  }
+  const face = (a: { p: V3; n: V3; c: [number, number, number] }, bb: typeof a, c: typeof a): void => {
+    const fn = cross3(sub(bb.p, a.p), sub(c.p, a.p));
+    const avgN = add(add(a.n, bb.n), c.n);
+    if (dot3(fn, avgN) >= 0) b.tri(a.p, bb.p, c.p, { colors: [a.c, bb.c, c.c], normals: [a.n, bb.n, c.n] });
+    else b.tri(a.p, c.p, bb.p, { colors: [a.c, c.c, bb.c], normals: [a.n, c.n, bb.n] });
+  };
+  for (let k = 0; k < n - 1; k++) {
+    for (let q = 0; q < sides; q++) {
+      const q1 = (q + 1) % sides;
+      face(rings[k]![q]!, rings[k + 1]![q]!, rings[k + 1]![q1]!);
+      face(rings[k]![q]!, rings[k + 1]![q1]!, rings[k]![q1]!);
+    }
+  }
 }
 
 function stitch(b: MeshBuilder, x0: number, y0: number, x1: number, y1: number, z: number, color = '#be6f3d'): void {
@@ -207,45 +249,61 @@ export function heroParts(): HeroPart[] {
     [-1.55, 0.55, 0.105], [-2.5, 0.5, 0.1], [1.57, 0.88, 0.1], [-1.57, 0.85, 0.1], [0.6, 0.0, 0.09],
     [2.55, 0.0, 0.09], [-0.9, 0.05, 0.095], [-2.25, 0.05, 0.095], [-1.57, -0.2, 0.1],
   ] as const;
-  clumps.forEach(([az, h, r], i) => {
+  clumps.forEach(([az, h, r]) => {
     const [x, y, z] = onCap(az, h, 0.86);
     const ry = Math.min(r * 0.82, 0.482 - y);
-    ellipsoidFine(head, x, y, z, r, ry, r * 0.92, i % 4 === 1 ? HAIR_LIGHT : HAIR, SOFT_HAIR_INK, 20);
+    ellipsoidFine(head, x, y, z, r, ry, r * 0.92, HAIR, SOFT_HAIR_INK, 20);
   });
-  // Pointed locks: [azimuth, height on cap, length, width, tilt from straight down (rad), colour].
-  const locks: [number, number, number, number, number, string][] = [];
-  // Fringe: short locks fanning over the forehead, tips stopping well above the eyes.
-  for (let i = 0; i < 6; i++) {
-    const az = Math.PI / 2 + (i - 2.5) * 0.27;
-    locks.push([az, 0.1 + jitter(i, 7) * 0.05, 0.06 + jitter(i, 8) * 0.025, 0.056, 0.7 + jitter(i, 9) * 0.25, i % 3 === 1 ? HAIR_LIGHT : HAIR]);
+  // Curly locks over the soft mass: tapering ribbons lying just proud of the cap, combed by the
+  // head's shape, every tip lifting off and curling out and back. The mass and its fuzzy outline
+  // stay; the locks give it direction and break its edge into curls.
+  const capDir = (az: number, h: number): V3 => {
+    const ring = Math.sqrt(Math.max(0, 1 - h * h));
+    return norm3([Math.cos(az) * ring / cap.rx, h / cap.ry, Math.sin(az) * ring / cap.rz]);
+  };
+  /** A lock from (az0, h0) on the cap, combed by (daz, dh) over its run, its tip lifting off and curling. */
+  const lockAt = (az0: number, h0: number, daz: number, dh: number, w: number, curl: number, k: number): void => {
+    const steps = 10;
+    const path: V3[] = [], outs: V3[] = [];
+    const h1 = Math.max(-0.75, Math.min(0.97, h0 + dh));
+    for (let i = 0; i <= steps; i++) {
+      const s = i / steps;
+      const h = h0 + (h1 - h0) * s;
+      const az = az0 + daz * s;
+      const o = capDir(az, h);
+      // it rises off the mass along its run, most at the tip, so the tips stand out of the outline
+      let p: V3 = onCap(az, h, 0.99 + 0.05 * Math.sin(Math.PI * Math.min(1, s * 1.3)) + 0.09 * s * s);
+      if (s > 0.6) {
+        const th = ((s - 0.6) / 0.4) * curl;
+        const fall = norm3(sub(onCap(az0 + daz, h1, 1), onCap(az0 + daz * 0.6, h0 + (h1 - h0) * 0.6, 1)));
+        p = add(p, add(mul(o, Math.sin(th) * 0.04), mul(fall, -(1 - Math.cos(th)) * 0.022)));
+      }
+      if (p[1] > 0.482) p = [p[0], 0.482, p[2]];
+      path.push(p);
+      outs.push(o);
+    }
+    const tone = jitter(k, 60);
+    curlLock(head, path, outs, w, tone > 0.5 ? '#5c3d29' : '#533622', tone > 0.66 ? '#bb8d61' : tone > 0.33 ? '#a6784f' : '#93673f');
+  };
+  // Locks all over the mass, roots scattered on the cap, each combed mostly down and round the
+  // head but each its own way, overlapping like a head of curls rather than ribs from one point.
+  for (let i = 0; i < 46; i++) {
+    const az = jitter(i, 30) * Math.PI * 2;
+    const front = Math.max(0, Math.sin(az)); //      1 at the face
+    // (over the face the roots stay up on the crown, where the fringe takes over)
+    const h0 = front > 0.6 ? 0.95 - jitter(i, 31) * 0.3 : 0.95 - jitter(i, 31) * 1.15;
+    const len = 0.32 + jitter(i, 32) * 0.3;
+    // down the head, swirling to one side or the other; over the face they stop short of the brow
+    let dh = -len * (0.75 + jitter(i, 33) * 0.4);
+    if (front > 0.6 && h0 + dh < 0.12) dh = 0.12 - h0;
+    const daz = (jitter(i, 34) - 0.5) * 0.9 + 0.2;
+    lockAt(az, h0, daz, dh, 0.042 + jitter(i, 35) * 0.016, 2.0 + jitter(i, 36) * 1.2, i);
   }
-  // Sides and nape: longer locks hanging down and out, stepping round the back.
-  for (let i = 0; i < 16; i++) {
-    const az = Math.PI / 2 + 0.95 + (i / 15) * (2 * Math.PI - 1.9);
-    const nearEar = Math.abs(Math.cos(az)) > 0.8 && Math.sin(az) > -0.3;
-    locks.push([az, -0.12 + jitter(i, 10) * 0.1, (nearEar ? 0.08 : 0.1) + jitter(i, 11) * 0.025, 0.062, 0.35 + jitter(i, 12) * 0.3, i % 4 === 2 ? HAIR_LIGHT : HAIR]);
+  // fringe: short locks falling forward and curling out over the forehead, tips well above the eyes
+  for (let i = 0; i < 7; i++) {
+    const az = Math.PI / 2 + (i - 3) * 0.26 + (jitter(i, 50) - 0.5) * 0.1;
+    lockAt(az - 0.2, 0.62, 0.3 + (jitter(i, 51) - 0.5) * 0.3, -0.48 - jitter(i, 52) * 0.08, 0.044 + jitter(i, 53) * 0.01, 2.2 + jitter(i, 54) * 0.6, i + 100);
   }
-  // Crown: a ring of locks combed outwards, lying almost flat, giving the top its tufted edge.
-  for (let i = 0; i < 12; i++) {
-    const az = (i / 12) * Math.PI * 2 + 0.2;
-    locks.push([az, 0.62 + jitter(i, 13) * 0.12, 0.075 + jitter(i, 14) * 0.025, 0.062, 1.95 + jitter(i, 15) * 0.25, i % 3 === 0 ? HAIR_LIGHT : HAIR]);
-  }
-  locks.forEach(([az, h, len, w, tilt, color], i) => {
-    const root = onCap(az, h, 0.96);
-    // Out from the head along the azimuth, then tipped down by `tilt` (0 hangs straight down, π/2 out).
-    const outX = Math.cos(az), outZ = Math.sin(az);
-    const dir: [number, number, number] = [outX * Math.sin(tilt), -Math.cos(tilt), outZ * Math.sin(tilt)];
-    // Keep crown tips inside 小灯's height budget.
-    const tipY = root[1] + dir[1] * len;
-    const l = tipY > 0.485 ? len * Math.max(0.3, (0.485 - root[1]) / Math.max(1e-3, dir[1] * len)) : len;
-    lock(head, root, dir, l, w * (0.85 + jitter(i, 16) * 0.3), color);
-  });
-  // Soft sheen: a few long, thin light strokes following the clumps on the crown and fringe.
-  const sheen = [
-    [-0.07, 0.455, 0.0, 0.055, 0.012, 0.022], [0.06, 0.452, 0.03, 0.045, 0.011, 0.02],
-    [-0.1, 0.36, 0.125, 0.03, 0.016, 0.01], [0.04, 0.375, 0.14, 0.034, 0.015, 0.01],
-  ] as const;
-  sheen.forEach((t) => ellipsoidFine(head, t[0], t[1], t[2], t[3], t[4], t[5], HAIR_SHEEN, SOFT_HAIR_INK, 14));
 
   // Simple, gentle face: round dot eyes, soft blush, no brow or nose strokes.
   ellipsoid(head, -0.077, 0.15, 0.151, 0.018, 0.02, 0.016, EYE, PATTERN.none, SOFT_HERO_INNER_INK, 10);
