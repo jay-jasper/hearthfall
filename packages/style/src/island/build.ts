@@ -1,6 +1,6 @@
 // M6: what 小灯 builds, drawn in code like the rest of the island: a 储物箱, a 木栅栏 post with
 // rails to its neighbours, and the 小屋 (a plastered cottage under a rust shingle roof, a lantern
-// by the door). Also the placement grid under a preview.
+// by the door). Also the placement grid under a preview, and the neighbour's little boat.
 // All original shapes; built at their spot like the other props (baked into the chunk).
 
 import { compose, rotationX, rotationY, translation } from '@/core/mat4';
@@ -162,5 +162,31 @@ export function gridMesh(half = 2): MeshData {
     b.box([t - w, 0.02, -half], [t + w, 0.028, half]);
     b.box([-half, 0.02, t - w], [half, 0.028, t + w]);
   }
+  return b.build();
+}
+
+/** 栗子's rowboat, pulled up at the shore: a plank hull, a seat, two oars. `yaw` points its bow. */
+export function boatMesh(x: number, z: number, groundY: number, yaw = 0): MeshData {
+  const b = new MeshBuilder({ ink: 'boat' });
+  b.at(translation(x, groundY, z), () => {
+    b.rotateY(yaw);
+    b.setSway(0);
+    b.at(translation(0, 0.32, 0), () => {
+      b.scale(0.42, 0.3, 0.95);
+      b.setColor('#b98250').setPattern(PATTERN.planksAcross).setInk('boat-hull');
+      b.lathe([[0, -1], [0.55, -0.9], [0.9, -0.5], [1, 0]], { segments: 18, smooth: true });
+      b.setColor('#8f6038').setPattern(PATTERN.planksAcross).setInk('boat-inside');
+      b.lathe([[0.95, 0], [0.85, -0.45], [0.5, -0.82], [0, -0.92]], { segments: 18, smooth: true });
+    });
+    b.setColor('#e6d6b4').setPattern(PATTERN.planks).setInk('boat-rim');
+    b.boxAt([0, 0.22, 0.05], [0.72, 0.05, 0.16]);
+    b.setColor('#9c7148').setPattern(PATTERN.bark).setInk('boat-oar');
+    for (const s of [-1, 1]) {
+      b.at(compose(translation(s * 0.22, 0.36, 0), rotationY(s * 0.15)), () => {
+        b.box([-0.02, 0, -0.75], [0.02, 0.03, 0.55]);
+        b.boxAt([0, 0, -0.75], [0.11, 0.025, 0.24]);
+      });
+    }
+  });
   return b.build();
 }

@@ -59,3 +59,5 @@ export type { Season, Weather, WeatherKind } from './game/climate';
 export { MIGRATIONS, SAVE_KIND, SAVE_VERSION, fnv1a, loadGame, peekSave, saveGame, verifySave } from './save/save';
 export type { LoadFailure, LoadResult, Migration, SaveBody, SaveEnvelope } from './save/save';
 export { BUILD, DISMANTLE, GRID, fenceLinks, frontOf, refundOf, snapSpot, turnToward } from './game/build';
+export { FRIEND, VILLAGER, doorOf, hearts, lineFor, morningOf, pickVillager } from './game/villager';
+export type { Villager, VillagerState } from './game/villager';

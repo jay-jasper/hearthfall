@@ -135,11 +135,13 @@ describe('M6 building', () => {
     expect(bundle && bundle.type === 'added' && propById(game, bundle.id)).toMatchObject({ kind: 'drop', loot: [{ item: 'log', count: 4 }] });
   });
 
-  test('the hut: three swings to take down; sleeping in it needs no bedroll or fire', () => {
+  test('the hut: three swings to take down, not while lived in; sleeping in it needs no bedroll or fire', () => {
     const game = fresh();
     const id = build(game, 'hut');
     const hut = propById(game, id)!;
     expect(hut.turn).toBe(0);
+    expect(game.moveIn).toMatchObject({ hut: id });
+    expect(stepGame(game, { dir: null, commands: [{ type: 'dismantle', id }] }, 0)).toEqual([{ type: 'note', note: 'hutLived' }]);
     // Dusk, at the door, nothing in the bag to sleep on, no fire.
     game.world.time = 275;
     game.world.player.x = hut.x;
@@ -149,6 +151,10 @@ describe('M6 building', () => {
     // The lantern keeps the mist off all night.
     for (let i = 0; i < 20 * 200 && game.sleep; i++) stepGame(game, { dir: null }, 1);
     expect(game.mist).toBe(0);
+    // She came at dawn (see villager.test.ts); without her, it comes down in three swings.
+    expect(game.villager?.hut).toBe(id);
+    game.villager = null;
+    game.moveIn = null;
     const events = run(game, { type: 'dismantle', id });
     expect(events.filter((e) => e.type === 'hit' && e.verb === 'dismantle')).toHaveLength(3);
     expect(propById(game, id)).toBeUndefined();

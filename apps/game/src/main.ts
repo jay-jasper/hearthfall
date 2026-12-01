@@ -34,8 +34,11 @@ import {
   stickToWorld,
   verbFor,
   DISMANTLE,
+  VILLAGER,
   chestNear,
+  dismantleBlock,
   fenceLinks,
+  pickVillager,
   placeBlock,
   refundOf,
   snapSpot,
@@ -90,7 +93,9 @@ declare global {
       openCraft(open: boolean): void;
       use(slot: number): void;
       aim(x: number, z: number): void;
-      /** Dev only (M6): would a structure fit here, and the ground height (screenshots). */
+      /** Dev only (M6): the neighbour's state, and moving her (screenshots). */
+      villager(): unknown;
+      placeVillager(x: number, z: number, yaw?: number): void;
       placeBlock(kind: string, x: number, z: number): string | null;
       ground(x: number, z: number): number;
     };
@@ -98,7 +103,7 @@ declare global {
 }
 
 /** The pose each verb borrows: roasting holds food out like feeding a fire, cooking like placing. */
-const HERO_ACT: Record<Verb, HeroAct> = { chop: 'chop', mine: 'mine', pick: 'pick', gather: 'gather', fuel: 'fuel', place: 'place', roast: 'fuel', cook: 'place', collect: 'pick', attack: 'attack', wreck: 'chop', dismantle: 'chop', open: 'pick' };
+const HERO_ACT: Record<Verb, HeroAct> = { chop: 'chop', mine: 'mine', pick: 'pick', gather: 'gather', fuel: 'fuel', place: 'place', roast: 'fuel', cook: 'place', collect: 'pick', attack: 'attack', wreck: 'chop', dismantle: 'chop', open: 'pick', talk: 'place', give: 'place' };
 
 const PART: Record<DayPart, string> = { day: '白天', dusk: '黄昏', night: '夜晚', dawn: '黎明' };
 const ORDER: DayPart[] = ['day', 'dusk', 'night', 'dawn'];
@@ -129,8 +134,21 @@ const toIsland = (prop: Prop): IslandProp => ({
   // M6: which way a chest or hut faces, which posts a fence joins, a lit window, a hut coming down.
   ...(prop.turn !== undefined ? { turn: prop.turn } : {}),
   ...(prop.kind === 'fence' ? { links: fenceLinks(world.props, prop).map((n) => [n.x - prop.x, n.z - prop.z] as const) } : {}),
-  ...(prop.kind === 'hut' ? { lit: game.sleep?.hut === prop.id, ...(prop.hits ? { damage: prop.hits / HITS.hut } : {}) } : {}),
+  ...(prop.kind === 'hut' ? { lit: game.sleep?.hut === prop.id || (game.villager?.hut === prop.id && game.villager.state === 'home'), ...(prop.hits ? { damage: prop.hits / HITS.hut } : {}) } : {}),
 });
+
+/** M6: 栗子's boat, drawn as a prop with an id no sim prop uses. */
+const BOAT_ID = -7;
+const showBoat = (): void => {
+  const v = game.villager;
+  if (!v) {
+    view.removeProp(BOAT_ID);
+    return;
+  }
+  const door = propById(game, v.hut);
+  const yaw = Math.atan2((door?.x ?? v.x) - v.boat.x, (door?.z ?? v.z) - v.boat.z);
+  view.setProp({ id: BOAT_ID, kind: 'boat', x: v.boat.x, z: v.boat.z, turn: yaw });
+};
 
 const view = createIslandView(canvas, {
   hearth: false,
@@ -208,7 +226,9 @@ const adopt = (loaded: typeof game): void => {
     if (was !== JSON.stringify(now)) view.setProp(now);
   }
   for (const id of before.keys()) view.removeProp(id);
+  showBoat();
   hud.openChest(null);
+  hud.openFriend(false);
   pending = [];
   placing = null;
   aim = null;
@@ -337,11 +357,21 @@ if (import.meta.env.DEV) {
     aim: (x, z) => {
       aim = { x, z };
     },
+    villager: () => (game.villager ? { ...game.villager } : null),
     ground: (x, z) => {
       const col = columnAt(world, x, z);
       return (col >= 0 ? world.height[col]! : 1) * CELL_H;
     },
     placeBlock: (kind, x, z) => placeBlock(game, kind as Parameters<typeof placeBlock>[1], x, z),
+    placeVillager: (x, z, yaw) => {
+      const v = game.villager;
+      if (!v) return;
+      v.x = x;
+      v.z = z;
+      v.gx = x;
+      v.gz = z;
+      if (yaw !== undefined) v.yaw = yaw;
+    },
   };
 }
 
@@ -456,6 +486,7 @@ window.addEventListener('keydown', (event) => {
   } else if (event.code === 'Escape') {
     if (placing !== null) placing = null;
     else if (hud.chestOpen !== null) hud.openChest(null);
+    else if (hud.friendOpen) hud.openFriend(false);
     else if (hud.cookOpen !== null) hud.openCook(null);
     else if (hud.craftOpen) hud.toggleCraft(false);
     else send({ type: 'cancel' });
@@ -490,6 +521,13 @@ canvas.addEventListener('pointerdown', (event) => {
     const ray = view.ray(at.x, at.y);
     selected = ray ? pickWorld(world, ray) : null;
     const mob = ray ? pickMob(game, ray) : null;
+    // M6: the neighbour: open her card and go over to talk.
+    const fox = ray ? pickVillager(game, ray) : null;
+    if (fox && (!selected || selected.kind === 'player' || fox.t <= selected.t + 0.3) && (!mob || fox.t <= mob.t)) {
+      hud.openFriend(true);
+      send({ type: 'talk' });
+      return;
+    }
     // 小灯 herself never shields a creature from the click (they often stand right against her).
     if (mob && (!selected || selected.kind === 'player' || mob.t <= selected.t + 0.3)) send({ type: 'attack', id: mob.id });
     else if (selected && selected.kind !== 'player') send({ type: 'interact', id: selected.id });
@@ -624,6 +662,33 @@ const handle = (events: GameEvent[]): void => {
         hud.toast(`拆掉了${NAME[e.kind]}`, 'gain');
         if (hud.chestOpen === e.id) hud.openChest(null);
         break;
+      case 'villager':
+        switch (e.what) {
+          case 'arrived':
+            hud.toast(`一只叫${VILLAGER.name}的小狐狸划着小船靠岸了！`, 'gain');
+            showBoat();
+            break;
+          case 'settled':
+            hud.toast(`${VILLAGER.name}搬进了小屋，成了小灯的邻居`, 'gain');
+            break;
+          case 'gift':
+            hud.toast(`${VILLAGER.name}在门口放了一份小礼物`, 'gain');
+            break;
+          case 'greet':
+          case 'talk':
+            hud.toast(`${VILLAGER.name}：「${e.line}」`, 'say');
+            if (hud.friendOpen || e.what === 'talk') hud.openFriend(true, e.line);
+            break;
+          case 'given': {
+            const say = e.how === 'loved' ? '哇！这是我最爱吃的！谢谢你！' : e.how === 'liked' ? '谢谢，我很喜欢！' : e.how === 'yuck' ? '呃……这个已经坏掉了吧……' : '谢谢你，我会好好收着的。';
+            hud.toast(`${VILLAGER.name}：「${say}」`, 'say');
+            hud.openFriend(true, say);
+            break;
+          }
+          default:
+            break;
+        }
+        break;
       default:
         break;
     }
@@ -663,6 +728,16 @@ const drawCreatures = (dt: number, now: number): void => {
     mobSeen.set(m.id, { ...c, gait });
     list.push(c);
   }
+  // M6: 栗子 rides the creature pool as a fox (not while indoors).
+  const v = game.villager;
+  if (v && v.state !== 'home') {
+    const prev = mobSeen.get(v.id);
+    const step = prev ? Math.hypot(v.x - prev.x, v.z - prev.z) : 0;
+    const gait = (prev?.gait ?? 0) + step * 8;
+    const c = { id: v.id, kind: 'fox' as const, x: v.x, z: v.z, yaw: v.yaw, phase: step > 1e-4 ? gait : now / 1000 * 2, moving: step > 1e-4, windup: -1, flash: 0, fade: 0 };
+    mobSeen.set(v.id, { ...c, gait });
+    list.push(c);
+  } else if (v) mobSeen.delete(v.id);
   for (let i = dying.length - 1; i >= 0; i--) {
     const d = dying[i]!;
     d.t += dt;
@@ -833,15 +908,19 @@ const frame = (now: number): void => {
       const hit = ray ? pickWorld(world, ray) : null;
       const mobHit = ray ? pickMob(game, ray) : null;
       const mob = mobHit && (!hit || hit.kind === 'player' || mobHit.t <= hit.t + 0.3) ? mobById(game, mobHit.id) : undefined;
-      const prop = !mob && hit && hit.kind !== 'player' ? propById(game, hit.id) : undefined;
-      if (mob) {
+      const foxHit = ray ? pickVillager(game, ray) : null;
+      const fox = foxHit && (!hit || hit.kind === 'player' || foxHit.t <= hit.t + 0.3) && (!mobHit || foxHit.t <= mobHit.t);
+      const prop = !mob && !fox && hit && hit.kind !== 'player' ? propById(game, hit.id) : undefined;
+      if (fox && game.villager) {
+        hud.hint(`${game.villager.name}（邻居）${'♥'.repeat(Math.min(5, Math.floor(game.villager.friend / 10)))} — 左键：聊天、送礼`, mouse.x, mouse.y);
+      } else if (mob) {
         const mood = isHostile(mob) ? '（要咬人！）' : mob.kind === 'boar' ? '（不惹它就不理你）' : mob.kind === 'rabbit' ? '（胆小）' : '';
         hud.hint(`${MOB_NAME[mob.kind]}${mood} · ${Math.max(0, Math.ceil(mob.hp))}/${MOBS[mob.kind].hp} — 左键：攻击`, mouse.x, mouse.y);
       } else if (prop) {
         const verb = verbFor(game, prop);
-        const what = verb === 'chop' || verb === 'mine' || verb === 'pick' || verb === 'gather' || verb === 'fuel' || verb === 'collect' || verb === 'wreck' || verb === 'open' ? `左键：${actionHint(prop.kind, verb, prop.stage)}` : NOTE[verb as Note];
+        const what = prop.kind === 'drop' && game.villager?.gift === prop.id ? `左键：收下${game.villager.name}留的礼物` : verb === 'chop' || verb === 'mine' || verb === 'pick' || verb === 'gather' || verb === 'fuel' || verb === 'collect' || verb === 'wreck' || verb === 'open' ? `左键：${actionHint(prop.kind, verb, prop.stage)}` : NOTE[verb as Note];
         const fuel = prop.kind === 'campfire' || prop.kind === 'firepit' ? ` · 还能烧 ${Math.ceil(prop.fuel ?? 0)} 秒` : '';
-        const back = DISMANTLE.has(prop.kind) ? ` · 右键拆掉（返还 ${refundOf(prop.kind as ItemId).map(([i, n]) => `${ITEMS[i].name}${n}`).join('、')}）` : '';
+        const back = DISMANTLE.has(prop.kind) ? (dismantleBlock(game, prop) === 'hutLived' ? ' · 栗子住在里面' : ` · 右键拆掉（返还 ${refundOf(prop.kind as ItemId).map(([i, n]) => `${ITEMS[i].name}${n}`).join('、')}）`) : '';
         const what2 = prop.kind === 'fence' || prop.kind === 'hut' ? (prop.kind === 'hut' ? '黄昏后在门口按 Z 进屋睡觉' : '挨着放会连成墙') : what;
         hud.hint(`${NAME[prop.kind]}${prop.stage === 'sapling' ? '苗' : prop.stage === 'small' ? '（小）' : ''}${fuel} — ${what2}${back}`, mouse.x, mouse.y);
       } else hud.hint(null);

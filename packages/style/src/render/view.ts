@@ -3,12 +3,12 @@
 // no precip. Day and night are a grade switch the page asks for.
 
 import * as THREE from 'three';
-import { CELL_H, chunksAcross, groundMapFor, ISLAND_DIMS, type WorldDims } from '@/core/dims';
+import { CELL_H, chunksAcross, groundMapFor, ISLAND_DIMS, SEA_Y, type WorldDims } from '@/core/dims';
 import { hash } from '@/core/rand';
 import { meshBounds, parseColor, type MeshData } from '@/gen/mesh';
 import { heroBedMesh, heroMatrices, heroParts, heroWornMesh, type HeroPose, type HeroWorn } from '@/island/hero';
 import { burrowMesh, creatureMatrix, creatureMesh, nestMesh, trapMesh, type CreatureKind } from '@/island/creatures';
-import { chestMesh, fenceMesh, gridMesh, hutMesh } from '@/island/build';
+import { boatMesh, chestMesh, fenceMesh, gridMesh, hutMesh } from '@/island/build';
 import type { Mat4 } from '@/core/mat4';
 import { benchMesh, berryBushMesh, broadleafMesh, clamMesh, dropMesh, firepitMesh, hearthMesh, heldToolMesh, pineMesh, potMesh, rockMesh, saplingMesh, stumpMesh, type HeldTool, type PotState } from '@/island/props';
 import { compose, rotationY, translation } from '@/core/mat4';
@@ -57,8 +57,8 @@ export interface IslandStats {
 export interface IslandProp {
   id: number;
   kind: 'tree' | 'rock' | 'grass' | 'berry' | 'campfire' | 'firepit' | 'bench' | 'stump' | 'pot' | 'clam' | 'drop' | 'burrow' | 'nest' | 'trap'
-    // M6: what she builds.
-    | 'chest' | 'fence' | 'hut';
+    // M6: what she builds, and the neighbour's boat at the shore.
+    | 'chest' | 'fence' | 'hut' | 'boat';
   x: number;
   z: number;
   species?: 'broadleaf' | 'pine';
@@ -74,7 +74,7 @@ export interface IslandProp {
   sprung?: boolean;
   /** M5 burrows and 丝团巢 being torn down: 0 whole … 1 gone. M6: a 小屋 being taken down. */
   damage?: number;
-  /** M6 储物箱 and 小屋: quarter turns the front faces (0 is +z). */
+  /** M6 储物箱 and 小屋: quarter turns the front faces (0 is +z). The boat: its bow, in radians. */
   turn?: number;
   /** M6 木栅栏: offsets to the posts it joins. */
   links?: readonly (readonly [number, number])[];
@@ -606,6 +606,8 @@ export function createIslandView(canvas: HTMLCanvasElement, opts: IslandOptions 
         return fenceMesh(prop.x, prop.z, gy, prop.links ?? [], prop.id);
       case 'hut':
         return hutMesh(prop.x, prop.z, gy, prop.turn ?? 0, prop.lit === true, prop.damage ?? 0);
+      case 'boat':
+        return boatMesh(prop.x, prop.z, Math.max(gy, SEA_Y) - 0.12, prop.turn ?? 0);
     }
   };
   const fades = (prop: IslandProp): boolean => prop.kind === 'tree' ? prop.stage !== 'sapling' : prop.kind === 'rock' || prop.kind === 'berry' || prop.kind === 'bench' || prop.kind === 'hut';

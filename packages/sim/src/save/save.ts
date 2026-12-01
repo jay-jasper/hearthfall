@@ -9,11 +9,15 @@ import { DAY_SECONDS } from '../time';
 import type { Prop } from '../world/types';
 
 export const SAVE_KIND = 'hearthfall-save';
-export const SAVE_VERSION = 1;
+export const SAVE_VERSION = 2;
 
 /** Upgrades a body from version `v` to `v + 1`. Add one whenever the saved shape changes. */
 export type Migration = (body: SaveBody) => SaveBody;
-export const MIGRATIONS: Record<number, Migration> = {};
+export const MIGRATIONS: Record<number, Migration> = {
+  // 1 → 2 (M6): the neighbour and her move-in date join the game; chests carry a `store`, and chests
+  // and huts a `turn` (a v1 save has neither, so the props need nothing).
+  1: (body) => ({ ...body, game: { ...body.game, villager: body.game.villager ?? null, moveIn: body.game.moveIn ?? null } }),
+};
 
 export interface SaveBody {
   seed: number;
@@ -160,5 +164,8 @@ function checkShape(body: SaveBody): string | null {
   for (const p of body.props) {
     if (p.store !== undefined && (!Array.isArray(p.store) || !p.store.every(stackOk))) return `chest ${p.id}`;
   }
+  const nb = g.villager;
+  if (nb !== null && nb !== undefined && (typeof nb !== 'object' || !num(nb.id) || !num(nb.x) || !num(nb.z) || !num(nb.friend) || !num(nb.hut) || typeof nb.state !== 'string')) return 'villager';
+  if (!('villager' in g) || !('moveIn' in g)) return 'villager';
   return null;
 }

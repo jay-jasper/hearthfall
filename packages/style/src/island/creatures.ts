@@ -10,7 +10,7 @@ import { hash } from '@/core/rand';
 import { MeshBuilder, PATTERN, type MeshData } from '@/gen/mesh';
 import { blob } from './props';
 
-export type CreatureKind = 'rabbit' | 'boar' | 'crawler';
+export type CreatureKind = 'rabbit' | 'boar' | 'crawler' | 'fox';
 
 const u = (seed: number, ...k: (number | string)[]): number => (hash(seed, ...k) % 1000) / 1000;
 
@@ -167,8 +167,55 @@ export function crawlerMesh(): MeshData {
   return b.build();
 }
 
+/**
+ * M6: 栗子, the neighbour: a small chestnut fox who walks upright. Cream muzzle and chest, dark
+ * socks and ear tips, a big white-tipped tail, and a moss-green neckerchief. An original design.
+ */
+export function foxMesh(): MeshData {
+  const b = new MeshBuilder({ ink: 'fox' });
+  const fur = '#c9733d';
+  const cream = '#f7ead5';
+  const sock = '#5b3a29';
+  for (const s of [-1, 1]) {
+    // Legs in dark socks, round feet.
+    b.setColor(sock).setPattern(PATTERN.none).setInk('fox-leg').setSway(0);
+    limb(b, [s * 0.075, 0.25, 0], [s * 0.08, 0.05, 0.01], 0.05, 0.045, 10);
+    ball(b, s * 0.08, 0.035, 0.035, 0.055, 0.04, 0.075, '#4d3123', 'fox-foot', 12);
+    // Arms, paws a shade darker.
+    b.setColor(fur).setPattern(PATTERN.none).setInk('fox-arm').setSway(0);
+    limb(b, [s * 0.15, 0.5, 0.0], [s * 0.2, 0.33, 0.05], 0.045, 0.038, 10);
+    ball(b, s * 0.2, 0.31, 0.055, 0.04, 0.04, 0.04, sock, 'fox-paw', 10);
+  }
+  // Body, a pale chest, the neckerchief.
+  ball(b, 0, 0.4, 0, 0.17, 0.2, 0.15, fur, 'fox-body', 22);
+  mark(b, 0, 0.39, 0.1, 0.1, 0.14, 0.06, cream, 14);
+  ball(b, 0, 0.565, 0.005, 0.15, 0.05, 0.13, '#6f9a5a', 'fox-scarf', 18);
+  b.setColor('#6f9a5a').setPattern(PATTERN.cloth).setInk('fox-scarf').setSway(0);
+  limb(b, [0.04, 0.55, 0.11], [0.07, 0.45, 0.16], 0.04, 0.02, 8);
+  // Head: round, a pointed cream muzzle, a dark nose, big eyes, blush.
+  ball(b, 0, 0.75, 0.0, 0.2, 0.18, 0.18, fur, 'fox-head', 24);
+  ball(b, 0, 0.69, 0.13, 0.12, 0.08, 0.11, cream, 'fox-muzzle', 18);
+  mark(b, 0, 0.715, 0.24, 0.028, 0.022, 0.02, '#2b1d18', 10);
+  for (const s of [-1, 1]) {
+    eye(b, s * 0.075, 0.775, 0.155, 0.026);
+    mark(b, s * 0.12, 0.71, 0.13, 0.03, 0.017, 0.012, '#f0a290', 10);
+    // Cream cheek ruffs.
+    ball(b, s * 0.15, 0.69, 0.05, 0.075, 0.06, 0.07, cream, 'fox-ruff', 14);
+    // Tall pointed ears with dark tips.
+    b.setColor(fur).setPattern(PATTERN.none).setInk('fox-ear').setSway(0);
+    limb(b, [s * 0.1, 0.86, -0.01], [s * 0.15, 1.03, -0.02], 0.065, 0.018, 10);
+    mark(b, s * 0.105, 0.9, 0.035, 0.03, 0.05, 0.012, '#f3d9c3', 8);
+    ball(b, s * 0.15, 1.02, -0.02, 0.024, 0.03, 0.022, sock, 'fox-eartip', 8);
+  }
+  // The tail: a big soft curve, white at the tip.
+  ball(b, 0, 0.3, -0.19, 0.09, 0.09, 0.11, fur, 'fox-tail', 16);
+  ball(b, 0.02, 0.42, -0.31, 0.12, 0.12, 0.13, fur, 'fox-tail', 18);
+  ball(b, 0.04, 0.58, -0.36, 0.09, 0.1, 0.09, '#fcf6ec', 'fox-tailtip', 16);
+  return b.build();
+}
+
 export function creatureMesh(kind: CreatureKind): MeshData {
-  return kind === 'rabbit' ? rabbitMesh() : kind === 'boar' ? boarMesh() : crawlerMesh();
+  return kind === 'rabbit' ? rabbitMesh() : kind === 'boar' ? boarMesh() : kind === 'fox' ? foxMesh() : crawlerMesh();
 }
 
 /** A 跳跳兔 burrow: a little mound of turned earth round a dark hole. */
@@ -316,6 +363,11 @@ export function creatureMatrix(p: CreaturePose): Mat4 {
     lift = p.moving ? Math.abs(s) * 0.025 : Math.sin(p.phase * 0.3) * 0.005;
     roll = p.moving ? s * 0.04 : 0;
     tilt = p.moving ? 0 : 0.06 + Math.sin(p.phase * 0.25) * 0.04; // head down, grazing
+  } else if (p.kind === 'fox') {
+    // An upright little walk: a bob each step and a sway side to side; standing, a slow breath.
+    lift = p.moving ? Math.abs(s) * 0.035 : 0;
+    roll = p.moving ? s * 0.06 : Math.sin(p.phase * 0.5) * 0.015;
+    sy = p.moving ? 1 : 1 + Math.sin(p.phase * 0.9) * 0.015;
   } else {
     lift = p.moving ? Math.abs(Math.sin(p.phase * 2)) * 0.02 : 0;
     roll = p.moving ? Math.sin(p.phase * 2) * 0.05 : Math.sin(p.phase * 0.6) * 0.02;

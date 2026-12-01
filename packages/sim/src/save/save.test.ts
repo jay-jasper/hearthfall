@@ -153,8 +153,8 @@ describe('M5 save and load', () => {
 
   test('older saves climb the migrations table', () => {
     const text = saveGame(fresh());
-    const r = loadGame(text, { version: 2, migrations: { 1: (b) => ({ ...b, game: { ...b.game, deaths: 7 } }) } });
+    const r = loadGame(text, { version: 3, migrations: { 2: (b) => ({ ...b, game: { ...b.game, deaths: 7 } }) } });
     expect(r.ok && r.migrated && r.game.deaths).toBe(7);
-    expect(loadGame(text, { version: 3, migrations: { 1: (b) => b } })).toMatchObject({ ok: false, reason: 'version' });
+    expect(loadGame(text, { version: 4, migrations: { 2: (b) => b } })).toMatchObject({ ok: false, reason: 'version' });
   });
 });

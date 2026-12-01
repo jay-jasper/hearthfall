@@ -37,13 +37,23 @@ export const DISMANTLE: ReadonlySet<PropKind> = new Set(['campfire', 'firepit', 
  * they need not walk every tree and rock each tick. Recomputed only when a prop came or went (the
  * length or `nextId` moved); only a speed-up, so it cannot change what the sim does.
  */
-const builtCache = new WeakMap<readonly Prop[], { len: number; next: number; list: Prop[] }>();
-export function builtProps(props: readonly Prop[], nextId: number): readonly Prop[] {
+const builtCache = new WeakMap<readonly Prop[], { len: number; next: number; list: Prop[]; solid: Prop[] }>();
+function built(props: readonly Prop[], nextId: number): { list: Prop[]; solid: Prop[] } {
   const hit = builtCache.get(props);
-  if (hit && hit.len === props.length && hit.next === nextId) return hit.list;
+  if (hit && hit.len === props.length && hit.next === nextId) return hit;
   const list = props.filter((p) => p.kind === 'chest' || p.kind === 'fence' || p.kind === 'hut');
-  builtCache.set(props, { len: props.length, next: nextId, list });
-  return list;
+  // What the neighbour walks round: those, and benches and pots.
+  const solid = props.filter((p) => p.kind === 'chest' || p.kind === 'fence' || p.kind === 'hut' || p.kind === 'bench' || p.kind === 'pot');
+  const entry = { len: props.length, next: nextId, list, solid };
+  builtCache.set(props, entry);
+  return entry;
+}
+export function builtProps(props: readonly Prop[], nextId: number): readonly Prop[] {
+  return built(props, nextId).list;
+}
+/** builtProps plus benches and pots (what 栗子 steps round). */
+export function solidProps(props: readonly Prop[], nextId: number): readonly Prop[] {
+  return built(props, nextId).solid;
 }
 
 export function snapSpot(kind: StructureKind | 'sapling', x: number, z: number): { x: number; z: number } {

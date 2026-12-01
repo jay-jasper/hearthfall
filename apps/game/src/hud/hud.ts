@@ -11,6 +11,8 @@ import {
   bagSize,
   countOf,
   craftBlock,
+  hearts,
+  morningOf,
   propById,
   type Command,
   type Game,
@@ -23,7 +25,7 @@ import { NOTE } from './text';
 export interface Hud {
   /** Redraw what changed; cheap when nothing did. */
   update(game: Game, placing: number | null): void;
-  toast(text: string, kind?: 'gain' | 'note'): void;
+  toast(text: string, kind?: 'gain' | 'note' | 'say'): void;
   hint(text: string | null, x?: number, y?: number): void;
   toggleCraft(open?: boolean): boolean;
   readonly craftOpen: boolean;
@@ -33,6 +35,9 @@ export interface Hud {
   /** M6: the 储物箱 panel for one chest (bag clicks then store), or closed. */
   openChest(chestId: number | null): void;
   readonly chestOpen: number | null;
+  /** M6: the neighbour's card (friendship, what she said, gifts to give). */
+  openFriend(open: boolean, line?: string): void;
+  readonly friendOpen: boolean;
 }
 
 const pct = (s: Stack): number | null => {
@@ -83,14 +88,28 @@ export function createHud(root: HTMLElement, send: (c: Command) => void, onUse: 
   chestBox.id = 'chest';
   chestBox.className = 'panel';
   chestBox.hidden = true;
-  root.append(bar, craft, cookBox, chestBox, toasts, hintBox, craftButton);
+  const friendBox = document.createElement('div');
+  friendBox.id = 'friend';
+  friendBox.className = 'panel';
+  friendBox.hidden = true;
+  root.append(bar, craft, cookBox, chestBox, friendBox, toasts, hintBox, craftButton);
   let chestId: number | null = null;
   let chestSig = '';
+  let friend = false;
+  let friendLine = '';
+  let friendSig = '';
   chestBox.addEventListener('click', (event) => {
     const t = event.target as HTMLElement;
     if (t.closest('.close')) return hud.openChest(null);
     const el = t.closest<HTMLElement>('[data-take]');
     if (el && chestId !== null) send({ type: 'take', id: chestId, index: Number(el.dataset.take) });
+  });
+  friendBox.addEventListener('click', (event) => {
+    const t = event.target as HTMLElement;
+    if (t.closest('.close')) return hud.openFriend(false);
+    if (t.closest('.chat')) send({ type: 'talk' });
+    const el = t.closest<HTMLElement>('[data-give]');
+    if (el) send({ type: 'give', slot: Number(el.dataset.give) });
   });
   let cookPot: number | null = null;
   let chosen: ItemId[] = [];
@@ -213,9 +232,38 @@ export function createHud(root: HTMLElement, send: (c: Command) => void, onUse: 
       <p class="tip">点箱子里的格子拿回背包；点下面背包的格子放进箱子。吃的放在箱子里坏得慢一半。</p>`;
   };
 
+  const renderFriend = (game: Game): void => {
+    const v = game.villager;
+    if (!v) {
+      friendBox.innerHTML = `<header><b>邻居</b><button type="button" class="close" aria-label="关闭">×</button></header><p class="tip">还没有邻居。造一座小屋，黎明会有人搬来。</p>`;
+      return;
+    }
+    const today = morningOf(game.world.time);
+    const h = hearts(v);
+    const heartsHtml = Array.from({ length: 5 }, (_, i) => `<i class="${i < h ? 'on' : ''}">♥</i>`).join('');
+    const done = (b: boolean, what: string): string => `<span class="${b ? 'yes' : ''}">${b ? '✓' : '·'} ${what}</span>`;
+    const gifts: string[] = [];
+    for (let i = 0; i < bagSize(game.inv); i++) {
+      const st = game.inv.slots[i];
+      if (!st || ITEMS[st.item].place || ITEMS[st.item].tool) continue;
+      gifts.push(slotHtml(st, '').replace('<div class="slot', `<div data-give="${i}" class="slot`));
+    }
+    const given = v.given === today;
+    friendBox.innerHTML = `<header><b>${v.name}<small>（狐狸 · 住在小屋）</small></b><button type="button" class="close" aria-label="关闭">×</button></header>
+      <div class="hearts" title="好感 ${v.friend}">${heartsHtml}</div>
+      ${friendLine ? `<p class="said">「${friendLine}」</p>` : ''}
+      <div class="today">今天：${done(v.greeted === today, '打过招呼')}${done(v.talked === today, '聊过天')}${done(given, '收过礼物')}</div>
+      <button type="button" class="chat">聊聊天</button>
+      <h3>送她一样东西${given ? '<small>（今天已经送过了）</small>' : '<small>（一天一次，她最爱做好的菜）</small>'}</h3>
+      <div class="gifts">${gifts.join('') || '<span class="empty-note">背包里没有能送的</span>'}</div>`;
+  };
+
   const hud: Hud = {
     get chestOpen() {
       return chestId;
+    },
+    get friendOpen() {
+      return friend;
     },
     openChest(id) {
       chestId = id;
@@ -224,6 +272,18 @@ export function createHud(root: HTMLElement, send: (c: Command) => void, onUse: 
       if (id !== null) {
         if (open) hud.toggleCraft(false);
         if (cookPot !== null) hud.openCook(null);
+        if (friend) hud.openFriend(false);
+      }
+    },
+    openFriend(next, line) {
+      friend = next;
+      if (line !== undefined) friendLine = line;
+      friendSig = '';
+      friendBox.hidden = !next;
+      if (next) {
+        if (open) hud.toggleCraft(false);
+        if (cookPot !== null) hud.openCook(null);
+        if (chestId !== null) hud.openChest(null);
       }
     },
     get craftOpen() {
@@ -254,6 +314,14 @@ export function createHud(root: HTMLElement, send: (c: Command) => void, onUse: 
         if (csig !== chestSig) {
           chestSig = csig;
           renderChest(game);
+        }
+      }
+      if (friend) {
+        const v = game.villager;
+        const fsig = `${sig}|${v ? [v.friend, v.greeted, v.talked, v.given, morningOf(game.world.time)].join(',') : '-'}|${friendLine}`;
+        if (fsig !== friendSig) {
+          friendSig = fsig;
+          renderFriend(game);
         }
       }
       if (cookPot !== null) {

@@ -182,7 +182,7 @@ button:hover { background: #fff; }
 #start .continue:hover { background: #55463e; }
 #craft .out em { font-style: normal; font-weight: normal; font-size: 11px; opacity: 0.7; margin-left: 2px; }
 
-/* M6: the chest panel. */
+/* M6: the chest and the neighbour's card. */
 .panel { position: fixed; right: 16px; top: 16px; width: min(340px, calc(100vw - 32px)); padding: 12px 14px; background: rgba(242, 237, 227, 0.96); border: 1px solid rgba(58, 47, 42, 0.4); border-radius: 14px; box-shadow: 0 8px 24px rgba(58, 47, 42, 0.12); }
 .panel[hidden] { display: none; }
 .panel header { display: flex; justify-content: space-between; align-items: center; font-size: 20px; letter-spacing: 0.08em; }
@@ -193,3 +193,12 @@ button:hover { background: #fff; }
 .panel h3 small { font-weight: normal; opacity: 0.65; margin-left: 4px; }
 #chest .store { display: grid; grid-template-columns: repeat(3, 52px); gap: 6px; margin: 10px 0 2px; }
 #chest .store .slot { width: 52px; height: 52px; }
+#friend .hearts { margin: 6px 0; font-size: 18px; letter-spacing: 2px; }
+#friend .hearts i { font-style: normal; color: rgba(58, 47, 42, 0.22); }
+#friend .hearts i.on { color: #d0584a; }
+#friend .said { margin: 6px 0; padding: 8px 10px; background: rgba(255, 252, 244, 0.9); border-radius: 10px; font-size: 14px; line-height: 1.5; }
+#friend .today { font-size: 12px; display: flex; gap: 10px; flex-wrap: wrap; opacity: 0.8; }
+#friend .today .yes { color: #4f7a45; }
+#friend .chat { margin-top: 8px; width: 100%; }
+#friend .gifts { display: flex; flex-wrap: wrap; gap: 4px; }
+.toast.say { background: rgba(255, 250, 238, 0.97); border-color: rgba(201, 115, 61, 0.6); }
