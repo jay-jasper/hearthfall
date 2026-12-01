@@ -153,7 +153,7 @@ export function createHud(root: HTMLElement, send: (c: Command) => void, onUse: 
           const block = craftBlock(game, r.id);
           const why = block === 'later' ? '建造阶段开放' : block === 'needBench' ? '靠近手作台' : block === 'missing' ? '材料不够' : '';
           return `<li class="${block ? 'off' : 'on'}">
-            <div class="out">${iconSvg(r.output)}<b>${ITEMS[r.output].name}${r.count > 1 ? ` ×${r.count}` : ''}</b><small>${ITEMS[r.output].blurb}</small></div>
+            <div class="out">${iconSvg(r.output)}<b>${ITEMS[r.output].name}${r.count > 1 ? ` ×${r.count}` : ''}${r.alt ? `<em>（${r.alt}）</em>` : ''}</b><small>${ITEMS[r.output].blurb}</small></div>
             <div class="ins">${r.inputs.map(([item, n]) => need(game, item, n)).join('')}</div>
             <button type="button" data-recipe="${r.id}" ${block ? 'disabled' : ''}>${block ? why : '做'}</button>
           </li>`;

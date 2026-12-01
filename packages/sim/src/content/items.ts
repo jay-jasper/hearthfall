@@ -10,8 +10,8 @@ export type ItemId =
   | 'warmstew' | 'skewer' | 'custard' | 'jelly' | 'soup' | 'porridge' | 'hodge' | 'mush' | 'rot'
   // M4: what creatures leave behind.
   | 'morsel' | 'meat' | 'roastmorsel' | 'steak' | 'silk' | 'bristle'
-  // M5: the 草绳套 (rabbit snare).
-  | 'trap';
+  // M5: the 草绳套 (rabbit snare) and the 丝绒被 (a silk quilt to sleep under).
+  | 'trap' | 'quilt';
 
 /** What an ingredient brings to the 咕嘟锅. */
 export type FoodTag = 'meat' | 'fruit' | 'veg' | 'egg' | 'filler';
@@ -77,6 +77,7 @@ export const ITEMS: Record<ItemId, ItemDef> = {
   strawhat: { id: 'strawhat', name: '草帽', stack: 1, equip: 'body', blurb: '遮阳（效果在后续阶段）。' },
   scarf: { id: 'scarf', name: '保暖围巾', stack: 1, equip: 'body', warmth: 1, blurb: '霜季戴上，身子凉得慢很多，夜里也冻不着。' },
   mat: { id: 'mat', name: '睡草席', stack: 1, durability: 6, bed: { warmth: 1.25 }, blurb: '天黑后在火光里按 Z 铺开睡一觉，一觉到天亮。暖和，能睡六晚。' },
+  quilt: { id: 'quilt', name: '丝绒被', stack: 1, durability: 10, bed: { warmth: 2.4 }, blurb: '夜爬虫的丝絮成的被子，比睡草席暖和一倍，霜夜也睡得着。能睡十晚。' },
   basket: { id: 'basket', name: '背篓', stack: 1, equip: 'body', blurb: '背上后背包多 4 格。' },
   campfire: { id: 'campfire', name: '营火', stack: 5, place: 'campfire', blurb: '放在地上点着，加柴能烧更久。' },
   firepit: { id: 'firepit', name: '石砌火坑', stack: 5, place: 'firepit', blurb: '石块围的火坑，装得下更多柴。' },
