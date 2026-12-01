@@ -566,7 +566,7 @@ const handle = (events: GameEvent[]): void => {
         hud.toast(e.kind === 'nest' ? '丝团巢被拆掉了，夜爬虫没了家' : '兔子洞填平了，兔子们要搬走了', 'gain');
         break;
       case 'sleep':
-        if (e.asleep) hud.toast('小灯铺开睡草席，在火边睡着了……（按 Z 或走动醒来）');
+        if (e.asleep) hud.toast(`小灯铺开${ITEMS[game.sleep?.bed ?? 'mat'].name}，在火边睡着了……（按 Z 或走动醒来）`);
         break;
       default:
         break;
@@ -699,6 +699,7 @@ const frame = (now: number): void => {
     phase: moving ? gait : now / 1000 * 2,
     moving,
     act: game.sleep ? 'sleep' : working ? HERO_ACT[working.verb] : null,
+    bed: game.sleep?.bed === 'quilt' ? 'quilt' : 'mat',
     actT: working ? working.t / swingTime(game, working.verb) : 0,
     time: now / 1000,
   });

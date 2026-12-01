@@ -694,7 +694,12 @@ export function createIslandView(canvas: HTMLCanvasElement, opts: IslandOptions 
   const bedSlot = slots.alloc(true);
   slots.setParams(bedSlot, 1, 2, 0, 0);
   slots.setVisible(bedSlot, false);
-  heroPool.pool.put('hero-bed', 1, heroBedMesh(), bedSlot);
+  heroPool.pool.put('hero-bed', 1, heroBedMesh('mat'), bedSlot);
+  // M6: the 丝绒被, its own bed.
+  const quiltSlot = slots.alloc(true);
+  slots.setParams(quiltSlot, 1, 2, 0, 0);
+  slots.setVisible(quiltSlot, false);
+  heroPool.pool.put('hero-quilt', 1, heroBedMesh('quilt'), quiltSlot);
   // Placement previews, built once at the origin and moved by their slot.
   const ghostSlots = new Map<IslandGhost['kind'], number>();
   for (const kind of ['campfire', 'firepit', 'bench', 'pot', 'trap', 'sapling'] as const) {
@@ -873,8 +878,11 @@ export function createIslandView(canvas: HTMLCanvasElement, opts: IslandOptions 
     }
     ghostNow = ghost;
     const asleep = hero.act === 'sleep';
-    slots.setVisible(bedSlot, asleep);
-    if (asleep) slots.setMatrix(bedSlot, compose(translation(hero.x, hero.y, hero.z), rotationY(hero.yaw)));
+    for (const [slot, kind] of [[bedSlot, 'mat'], [quiltSlot, 'quilt']] as const) {
+      const on = asleep && (hero.bed ?? 'mat') === kind;
+      slots.setVisible(slot, on);
+      if (on) slots.setMatrix(slot, compose(translation(hero.x, hero.y, hero.z), rotationY(hero.yaw)));
+    }
     for (const [tool, slot] of toolSlots) {
       const on = tool === held;
       slots.setVisible(slot, on);

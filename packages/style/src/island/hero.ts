@@ -5,7 +5,7 @@
 // cloth clothes. Shapes, colours and proportions are original to Hearthfall; no texture or source
 // art is used.
 
-import { compose, rotationX, rotationY, rotationZ, scaling, translation, type Mat4 } from '@/core/mat4';
+import { compose, rotationX, rotationY, rotationZ, scaling, translation, type Mat4, type Vec3 } from '@/core/mat4';
 import { MeshBuilder, PATTERN, type MeshData } from '@/gen/mesh';
 
 export type HeroJoint = 'body' | 'head' | 'eyes' | 'armL' | 'armR' | 'legL' | 'legR';
@@ -352,17 +352,90 @@ export function heroParts(): HeroPart[] {
  * M5: the bedroll she sleeps on, in her root frame (feet origin, facing +z): a woven grass mat lying
  * on the ground under the sleeping pose, with a rolled-up pillow end under her head.
  */
-export function heroBedMesh(): MeshData {
-  const b = new MeshBuilder({ ink: 'bedroll' });
-  b.setColor('#cdc57e').setPattern(PATTERN.thatch).setInk('bed-mat').setSway(0);
-  b.box([-0.34, 0, -0.78], [0.34, 0.035, 0.66]);
-  b.setColor('#a59a55').setPattern(PATTERN.thatch).setInk('bed-edge');
-  for (const s of [-1, 1]) b.box([s > 0 ? 0.3 : -0.36, 0, -0.8], [s > 0 ? 0.36 : -0.3, 0.05, 0.68]);
-  b.setColor('#e8d9ae').setPattern(PATTERN.cloth).setInk('bed-pillow');
-  b.at(translation(0, 0.085, -0.4), () => {
+export type HeroBed = 'mat' | 'quilt';
+
+/**
+ * What she sleeps on. The 睡草席 is a woven straw mat with a straw pillow. The 丝绒被 (M6 art) is
+ * its own thing: a pale lilac silk underlay with a stitched edge, a plump silk pillow, and a soft
+ * quilt drawn up over her to the shoulders, its top folded back, little stitch knots over it.
+ * Built for her sleep pose: head toward -z, feet toward +z, the body about 0.2 up.
+ */
+export function heroBedMesh(kind: HeroBed = 'mat'): MeshData {
+  const b = new MeshBuilder({ ink: kind === 'quilt' ? 'quilt' : 'bedroll' });
+  if (kind === 'mat') {
+    b.setColor('#cdc57e').setPattern(PATTERN.thatch).setInk('bed-mat').setSway(0);
+    b.box([-0.34, 0, -0.78], [0.34, 0.035, 0.66]);
+    b.setColor('#a59a55').setPattern(PATTERN.thatch).setInk('bed-edge');
+    for (const s of [-1, 1]) b.box([s > 0 ? 0.3 : -0.36, 0, -0.8], [s > 0 ? 0.36 : -0.3, 0.05, 0.68]);
+    b.setColor('#e8d9ae').setPattern(PATTERN.cloth).setInk('bed-pillow');
+    b.at(translation(0, 0.085, -0.4), () => {
+      b.rotateZ(Math.PI / 2);
+      b.lathe([[0.0, -0.27], [0.07, -0.26], [0.085, 0], [0.07, 0.26], [0.0, 0.27]], { segments: 14, smooth: true, capBottom: true, capTop: true });
+    });
+    return b.build();
+  }
+  // Underlay: silk, a little thicker than the mat, with a darker stitched hem.
+  b.setColor('#d8cde6').setPattern(PATTERN.cloth).setInk('quilt-under').setSway(0);
+  b.box([-0.37, 0, -0.8], [0.37, 0.05, 0.7]);
+  b.setColor('#b3a2c8').setPattern(PATTERN.cloth).setInk('quilt-hem');
+  for (const s of [-1, 1]) b.box([s > 0 ? 0.34 : -0.39, 0, -0.82], [s > 0 ? 0.39 : -0.34, 0.06, 0.72]);
+  // A plump silk pillow.
+  b.setColor('#f3edf8').setPattern(PATTERN.cloth).setInk('quilt-pillow');
+  b.at(translation(0, 0.1, -0.44), () => {
     b.rotateZ(Math.PI / 2);
-    b.lathe([[0.0, -0.27], [0.07, -0.26], [0.085, 0], [0.07, 0.26], [0.0, 0.27]], { segments: 14, smooth: true, capBottom: true, capTop: true });
+    b.scale(1, 1, 1.3);
+    b.lathe([[0.0, -0.29], [0.08, -0.28], [0.1, 0], [0.08, 0.28], [0.0, 0.29]], { segments: 16, smooth: true, capBottom: true, capTop: true });
   });
+  // The quilt over her: a puffy duvet with a squarish, soft-cornered footprint (a superellipse),
+  // domed over her and drooping to the underlay at the edges, with a few shallow folds.
+  b.setColor('#e7ddf1').setPattern(PATTERN.cloth).setInk('quilt-cover');
+  const QW = 0.4, QL = 0.48, QZ = 0.29, QY = 0.055, QH = 0.31;
+  const quiltAt = (r: number, a: number): Vec3 => {
+    const ca = Math.cos(a), sa = Math.sin(a);
+    const cx = Math.sign(ca) * Math.abs(ca) ** 0.55, sz = Math.sign(sa) * Math.abs(sa) ** 0.55;
+    const lift = Math.max(0, 1 - r ** 4) ** 0.55 * (1 + 0.04 * Math.sin(a * 5 + 0.7) * r * r);
+    return [QW * r * cx, QY + QH * lift, QZ + QL * r * sz];
+  };
+  const quiltNormal = (r: number, a: number): Vec3 => {
+    const e = 1e-3;
+    const p0 = quiltAt(Math.max(0, r - e), a), p1 = quiltAt(Math.min(1, r + e), a);
+    const q0 = quiltAt(Math.max(r, 0.02), a - e), q1 = quiltAt(Math.max(r, 0.02), a + e);
+    const dr: Vec3 = [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]];
+    const da: Vec3 = [q1[0] - q0[0], q1[1] - q0[1], q1[2] - q0[2]];
+    let n: Vec3 = [da[1] * dr[2] - da[2] * dr[1], da[2] * dr[0] - da[0] * dr[2], da[0] * dr[1] - da[1] * dr[0]];
+    if (n[1] < 0) n = [-n[0], -n[1], -n[2]];
+    const l = Math.hypot(n[0], n[1], n[2]) || 1;
+    return [n[0] / l, n[1] / l, n[2] / l];
+  };
+  const RINGS = 9, SEGS = 28;
+  for (let i = 0; i < RINGS; i++) {
+    const r0 = i / RINGS, r1 = (i + 1) / RINGS;
+    for (let j = 0; j < SEGS; j++) {
+      const a0 = (j / SEGS) * Math.PI * 2, a1 = ((j + 1) / SEGS) * Math.PI * 2;
+      // Seen from above, increasing angle runs x→z, which is clockwise: so go a1 before a0.
+      b.quad(quiltAt(r0, a1), quiltAt(r1, a1), quiltAt(r1, a0), quiltAt(r0, a0), {
+        normals: [quiltNormal(r0, a1), quiltNormal(r1, a1), quiltNormal(r1, a0), quiltNormal(r0, a0)],
+      });
+    }
+  }
+  // Its top edge folded back, in the paler lining.
+  b.setColor('#f8f3fb').setPattern(PATTERN.cloth).setInk('quilt-fold');
+  b.at(translation(0, 0.17, -0.16), () => {
+    b.rotateZ(Math.PI / 2);
+    b.scale(1, 1, 0.75);
+    b.lathe([[0.0, -0.39], [0.075, -0.38], [0.09, 0], [0.075, 0.38], [0.0, 0.39]], { segments: 14, smooth: true, capBottom: true, capTop: true });
+  });
+  // Stitch knots in a grid over the top, tufting the down.
+  b.setColor('#a995c2').setPattern(PATTERN.none).setInkId(SOFT_HERO_INNER_INK);
+  for (const [qx, qz] of [[-0.2, 0.08], [0.2, 0.08], [0, 0.24], [-0.2, 0.4], [0.2, 0.4], [0, 0.56], [-0.2, 0.66], [0.2, 0.66]] as const) {
+    const u = qx / QW, w = (qz - QZ) / QL;
+    const r = (Math.abs(u) ** (1 / 0.55 * 2) + Math.abs(w) ** (1 / 0.55 * 2)) ** (0.55 / 2);
+    const top = QY + QH * Math.max(0, 1 - r ** 4) ** 0.55 - 0.004;
+    b.at(translation(qx, top, qz), () => {
+      b.scale(0.02, 0.012, 0.02);
+      b.lathe([[0, -1], [0.86, -0.5], [1, 0], [0.86, 0.5], [0, 1]], { segments: 6, smooth: true });
+    });
+  }
   return b.build();
 }
 
@@ -434,6 +507,8 @@ export interface HeroPose {
   actT?: number;
   /** 0 alive, up to 1 a ghost: the body hollows to an ink shell. */
   ghost?: number;
+  /** M6: asleep on which bedroll (default the mat). */
+  bed?: HeroBed;
 }
 
 const ease = (t: number): number => t * t * (3 - 2 * t);
