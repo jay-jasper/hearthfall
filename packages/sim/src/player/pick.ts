@@ -139,7 +139,8 @@ export function occludingProps(world: World, eye: { x: number; y: number; z: num
   for (const prop of world.props) {
     const shape = propShape(prop);
     if (shape.hide <= 0) continue;
-    if (blocksSegment(eye.x, eye.y, eye.z, world.player.x, focusY, world.player.z, prop.x, prop.z, shape.hide, 0, shape.top)) out.push(prop);
+    const gy = groundY(world, prop.x, prop.z);
+    if (blocksSegment(eye.x, eye.y, eye.z, world.player.x, focusY, world.player.z, prop.x, prop.z, shape.hide, gy, gy + shape.top)) out.push(prop);
   }
   return out;
 }
