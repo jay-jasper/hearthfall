@@ -1,4 +1,12 @@
+import { CELL_H } from '@hearthfall/style/dims';
+import { columnAt } from '../world/gen';
 import type { Prop, PropKind, World } from '../world/types';
+
+/** The top of the ground under a point, in the same space as the page's eye rays. */
+export function groundY(world: World, x: number, z: number): number {
+  const col = columnAt(world, x, z);
+  return (col >= 0 ? world.height[col]! : 1) * CELL_H;
+}
 
 export interface Ray {
   ox: number;
@@ -47,10 +55,13 @@ export function pickWorld(world: World, ray: Ray, playerHeight = 1.1): PickHit |
     if (t === null || t < 0.05) return;
     if (!best || t < best.t) best = { id, kind, t, ...(species ? { species } : {}) };
   };
-  consider(-1, 'player', world.player.x, world.player.z, 0.34, 0, playerHeight);
+  // Cylinders stand on the ground under them: rays come from the page's eye, in world space.
+  const py = groundY(world, world.player.x, world.player.z);
+  consider(-1, 'player', world.player.x, world.player.z, 0.34, py, py + playerHeight);
   for (const prop of world.props) {
     const shape = propShape(prop);
-    consider(prop.id, prop.kind, prop.x, prop.z, shape.pick, 0, shape.top, prop.species);
+    const gy = groundY(world, prop.x, prop.z);
+    consider(prop.id, prop.kind, prop.x, prop.z, shape.pick, gy, gy + shape.top, prop.species);
   }
   return best;
 }

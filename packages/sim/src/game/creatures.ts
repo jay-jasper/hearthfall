@@ -6,7 +6,7 @@
 import { hash } from '@hearthfall/style/rand';
 import { ITEMS, type ItemId } from '../content/items';
 import { PLAYER_RADIUS, WALK_SPEED, moveBy } from '../player/move';
-import { rayCylinder, type Ray } from '../player/pick';
+import { groundY, rayCylinder, type Ray } from '../player/pick';
 import { TICK } from '../tick';
 import { partOf } from '../time';
 import { columnAt } from '../world/gen';
@@ -577,7 +577,8 @@ export function pickMob(game: Game, ray: Ray): { id: number; t: number } | null 
   for (const m of game.mobs) {
     if (m.hidden) continue;
     const def = MOBS[m.kind];
-    const t = rayCylinder(ray, m.x, m.z, def.radius + 0.12, 0, def.top);
+    const gy = groundY(game.world, m.x, m.z);
+    const t = rayCylinder(ray, m.x, m.z, def.radius + 0.12, gy, gy + def.top);
     if (t !== null && t > 0.05 && (!best || t < best.t)) best = { id: m.id, t };
   }
   return best;

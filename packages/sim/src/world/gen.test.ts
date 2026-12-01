@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import { keysToStick, stickToWorld } from '../player/intent';
 import { WALK_SPEED, hitsProp, standable, stepPlayer } from '../player/move';
-import { blocksSegment, pickWorld, rayCylinder } from '../player/pick';
+import { blocksSegment, groundY, pickWorld, rayCylinder } from '../player/pick';
 import { clockFace, partMiddle, partOf } from '../time';
 import { worldHash } from './hash';
 import { countProps, createWorld } from './gen';
@@ -174,7 +174,9 @@ describe('camera intent and picking', () => {
   test('clicking toward a tree selects it, and a tree on the camera line blocks', () => {
     const world = createWorld(3);
     const tree = world.props.find((prop) => prop.kind === 'tree')!;
-    const hit = pickWorld(world, { ox: tree.x, oy: 1.2, oz: tree.z - 3, dx: 0, dy: 0, dz: 1 });
+    const hit = pickWorld(world, { ox: tree.x, oy: groundY(world, tree.x, tree.z) + 1.2, oz: tree.z - 3, dx: 0, dy: 0, dz: 1 });
+    // Below the ground it stands on, the same ray finds nothing of it.
+    expect(pickWorld(world, { ox: tree.x, oy: groundY(world, tree.x, tree.z) - 0.3, oz: tree.z - 3, dx: 0, dy: 0, dz: 1 })?.id).not.toBe(tree.id);
     expect(hit?.kind).toBe('tree');
     expect(hit?.id).toBe(tree.id);
     expect(hit?.species).toBe(tree.species);
