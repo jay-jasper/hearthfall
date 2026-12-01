@@ -1238,6 +1238,10 @@ export function createIslandView(canvas: HTMLCanvasElement, opts: IslandOptions 
         dt,
         eye: { at: eye.eye, forward: eye.forward },
         pixelRatio,
+        // M5: the rain round her (the square of tiles laid near the follow camera), in finer, lighter
+        // pencil strokes than the upstream's, which were drawn for a far-off town.
+        flyTiles: 12,
+        rainLook: { len: 0.9, width: 0.7, ink: 0.85 },
       });
       if (precipOn) renderer.render(precip.scene, persp);
 

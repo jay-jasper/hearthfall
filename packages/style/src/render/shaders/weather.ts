@@ -37,6 +37,7 @@ uniform float uSnow;     // 0 rain, 1 snow
 uniform vec2 uView;      // drawing buffer size, pixels
 uniform float uPR;       // device pixels per CSS pixel
 uniform float uLen;      // a rain streak's length, world units
+uniform float uWidth;    // half a rain streak's width, pixels
 in float position;       // the vertex's number (gl_VertexID is not dependable on every GPU)
 
 out vec2 vC;
@@ -89,7 +90,10 @@ void main(){
   }
   // Only over the island's square, and only in the open: not under a roof, an arch or a crown, and
   // not below the ground (where it has landed).
-  if (p.x < -1.0 || p.z < -1.0 || p.x > 49.0 || p.z > 49.0) return;
+  // Hearthfall (M5): the island's square is the height map's (uMap), not the upstream 50-unit
+  // town; with the fixed square every drop beyond x or z = 49 (nearly all of the island) was culled.
+  vec2 onMap = (p.xz - uMap.xy) * uMap.z;
+  if (onMap.x < 0.0 || onMap.y < 0.0 || onMap.x > 1.0 || onMap.y > 1.0) return;
   if (p.y < heightOver(p.xz) + 0.02) return;
   vec4 head = projectionMatrix * viewMatrix * vec4(p, 1.0);
   float z = dot(p - uZOrigin, uZAxis);
@@ -115,7 +119,7 @@ void main(){
     vec2 side = vec2(-dir.y, dir.x) * px;
     float k = corner.y * 0.5 + 0.5;
     vec4 mid = mix(tail, head, k);
-    gl_Position = mid + vec4(side * corner.x * 0.75 * grow * mid.w, 0.0, 0.0);
+    gl_Position = mid + vec4(side * corner.x * uWidth * grow * mid.w, 0.0, 0.0);
     vLin = mix(zq, z, k);
   }
   vA = 0.55 + 0.45 * r.y;
@@ -136,7 +140,7 @@ void main(){
     vec2 dir = normalize(seen.xy + vec2(1e-5, 0.0));
     vec2 side = vec2(-dir.y, dir.x) * px;
     vec2 mid = mix(tail.xy, head.xy, corner.y * 0.5 + 0.5);
-    gl_Position = vec4(mid + side * corner.x * 0.75, mix(dot(q - uZOrigin, uZAxis), z, corner.y * 0.5 + 0.5), 1.0);
+    gl_Position = vec4(mid + side * corner.x * uWidth, mix(dot(q - uZOrigin, uZAxis), z, corner.y * 0.5 + 0.5), 1.0);
   }
   vA = 0.55 + 0.45 * r.y;
 }

@@ -43,6 +43,14 @@ export interface PrecipInput {
   eye?: { at: readonly [number, number, number]; forward: readonly [number, number, number] };
   /** Device pixels per CSS pixel now (the quality governor may change it). */
   pixelRatio?: number;
+  /**
+   * Hearthfall (M5): a close follow camera on a big island. Fly mode then lays a smaller square of
+   * this many tiles round the ground ahead (unclamped to the upstream 50-unit map), so the same
+   * particles fall much thicker where the picture is.
+   */
+  flyTiles?: number;
+  /** Hearthfall (M5): rain streaks this many times longer, wider and darker (all default 1). */
+  rainLook?: { len: number; width: number; ink: number };
 }
 
 export interface Precip {
@@ -107,6 +115,7 @@ export function createPrecip(shared: PrecipTargets, phone: boolean, pixelRatio: 
       uView: { value: new THREE.Vector2(1, 1) },
       uPR: { value: pixelRatio },
       uLen: { value: 0.85 },
+      uWidth: { value: 0.75 },
       uRainCol: { value: new THREE.Vector3() },
       uFlakeCol: { value: new THREE.Vector3() },
       uRimCol: { value: new THREE.Vector3() },
@@ -172,11 +181,19 @@ export function createPrecip(shared: PrecipTargets, phone: boolean, pixelRatio: 
         const { at, forward: f } = input.eye;
         const fl = Math.hypot(f[0], f[2]) || 1;
         const ahead = f[1] < -0.05 ? (at[1] / -f[1]) * fl : 20;
-        tiles = maxTiles;
-        const half = (tiles * TILE) / 2;
-        const keep = (v: number): number => (2 * half >= 50 ? 24 : Math.min(49 - half, Math.max(half - 1, v)));
-        cx = keep(at[0] + (f[0] / fl) * ahead);
-        cz = keep(at[2] + (f[2] / fl) * ahead);
+        if (input.flyTiles) {
+          tiles = Math.min(maxTiles, input.flyTiles);
+          // A little past the ground the eye looks at, so the strokes over the far ground are there too.
+          const reach = Math.min(ahead, 10) + TILE;
+          cx = at[0] + (f[0] / fl) * reach;
+          cz = at[2] + (f[2] / fl) * reach;
+        } else {
+          tiles = maxTiles;
+          const half = (tiles * TILE) / 2;
+          const keep = (v: number): number => (2 * half >= 50 ? 24 : Math.min(49 - half, Math.max(half - 1, v)));
+          cx = keep(at[0] + (f[0] / fl) * ahead);
+          cz = keep(at[2] + (f[2] / fl) * ahead);
+        }
       } else {
         const pitch = Math.max(0.17, -frame.forward[1]);
         // The ground the picture shows, and toward the camera as far as a particle at the top of its
@@ -224,7 +241,10 @@ export function createPrecip(shared: PrecipTargets, phone: boolean, pixelRatio: 
         u.uView.value.copy(shared.uCanvas.value);
         if (input.pixelRatio !== undefined) u.uPR.value = input.pixelRatio;
         u.uAmount.value = Math.min(1, 0.6 + amount * 0.5);
-        u.uRainInk.value = WEATHER.rainInk * (1 - 0.35 * input.night);
+        const look = input.rainLook ?? { len: 1, width: 1, ink: 1 };
+        u.uLen.value = 0.85 * look.len;
+        u.uWidth.value = 0.75 * look.width;
+        u.uRainInk.value = Math.min(1, WEATHER.rainInk * look.ink) * (1 - 0.35 * input.night);
         u.uFlakeInk.value = WEATHER.flakeInk;
         // Graphite by day; at night, pale strokes and flakes against the dark page.
         const tint = [rw, gw, bw];
