@@ -786,12 +786,18 @@ export function createIslandView(canvas: HTMLCanvasElement, opts: IslandOptions 
     },
     probeGpu(n = 30) {
       const gl = renderer.getContext();
+      const px = new Uint8Array(4);
+      // Reading a pixel back waits for every command before it (finish() alone may not, on ANGLE).
+      const sync = (): void => {
+        renderer.setRenderTarget(null);
+        gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+      };
       const time = (draw: () => void): number => {
         draw();
-        gl.finish();
+        sync();
         const t0 = performance.now();
         for (let i = 0; i < n; i++) draw();
-        gl.finish();
+        sync();
         return (performance.now() - t0) / n;
       };
       const sceneMs = time(() => {
