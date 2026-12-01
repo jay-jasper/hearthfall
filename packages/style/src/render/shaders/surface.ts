@@ -223,6 +223,7 @@ uniform vec3 uSeaDeep;
 uniform vec3 uShallow;
 uniform vec3 uFoam;
 uniform vec3 uSeaKeep;    // multiplies the sea: undoes most of a warm tint's pull toward grey
+uniform vec3 uStoneKeep;  // multiplies bare rock: a warm grey, not lilac, through a dusk (view.ts)
 uniform float uSeaY;      // the waterline
 uniform vec3 uWhite;
 uniform vec3 uTimber;
@@ -831,7 +832,10 @@ void main(){
       //    "how rocky" in edge (0 earth to 1 rock; anything else leaves it at EDGE_FAR and gets plain
       //    rock), so earth banks and cliffs interleave along a drawn, wandering border.
       float penR;
-      vec3 rc = rockLook(col, top, penR);
+      vec3 rc = rockLook(col, top, penR) * uStoneKeep;
+      // Stone's shadow is a warm grey: undo shade()'s violet drift (and a little more), which on a
+      // grey is the whole of its colour and goes lilac under any rose grade.
+      rc *= mix(vec3(1.0), vec3(1.1, 1.087, 0.9), clamp((1.0 - s) * 3.0, 0.0, 1.0));
       col = rc;
       pen = penR;
       if (side && vEdge < 1.5) {

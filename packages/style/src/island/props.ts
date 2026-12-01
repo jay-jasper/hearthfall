@@ -254,7 +254,7 @@ function boulder(b: MeshBuilder, x: number, y: number, z: number, rx: number, ry
   b.setInk(o.ink).setSway(0);
   const colorOf = (i: number, j: number, f: number): Rgb => {
     const tone = 0.9 + 0.16 * f;
-    const base: Rgb = [stone[0] * tone, stone[1] * tone, stone[2] * (tone + 0.02)];
+    const base: Rgb = [stone[0] * tone, stone[1] * tone, stone[2] * (tone - 0.03)];
     const m = mossAt[i]![j % segs]!;
     return mixRgb(base, mossCols[(i + j) % 3]!, m);
   };
@@ -310,8 +310,9 @@ function boulder(b: MeshBuilder, x: number, y: number, z: number, rx: number, ry
 export function rockMesh(x: number, z: number, groundY: number): MeshData {
   const b = new MeshBuilder({ ink: `rock-${x}-${z}` });
   const seed = hash(Math.round(x * 100), Math.round(z * 100), 'rock');
-  // Neutral, slightly green greys: a blue grey turns lilac under the dusk and night grades.
-  const tints = ['#939c94', '#a1a99e', '#89938b', '#a6ac9f'];
+  // Warm greys, a little yellow in them: the dusk grade's cool shade tint turns any neutral or blue
+  // grey lilac, so the stone starts on the warm side of grey and lands on a natural one.
+  const tints = ['#9d9a8d', '#a9a596', '#938f83', '#aca898'];
   const turn = unit(seed, 0) * Math.PI * 2;
   // [offset along, offset across, radius, height ratio, lift off the ground]
   const layout: [number, number, number, number, number][] = [
@@ -393,7 +394,7 @@ export function hearthMesh(x: number, z: number, groundY: number): MeshData {
     const r = 0.39 + (i % 3) * 0.018;
     const size = 0.13 + unit(i, 21) * 0.04;
     boulder(b, x + Math.cos(a) * r, groundY + 0.055, z + Math.sin(a) * r, size * 1.1, size * 0.85, size, hash(i, 'hearth'), {
-      stone: i % 3 === 0 ? '#878f8c' : i % 3 === 1 ? '#959c97' : '#7f8885',
+      stone: i % 3 === 0 ? '#918c82' : i % 3 === 1 ? '#9d988c' : '#88837a',
       moss: 0,
       cracks: i % 4 === 0 ? 1 : 0,
       ink: 'stones',
