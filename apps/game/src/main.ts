@@ -30,6 +30,7 @@ import {
   pickWorld,
   propById,
   stepClock,
+  TICK,
   stepGame,
   stickToWorld,
   verbFor,
@@ -56,6 +57,7 @@ import {
 } from '@hearthfall/sim';
 import { CELL_H, DRAG_THRESHOLD_PX, createIslandView, type HeldTool, type HeroAct, type IslandCameraSettings, type IslandCreature, type IslandProp } from '@hearthfall/style';
 import { createHud } from './hud/hud';
+import { TickSmoother } from './motion';
 import { showOver, showStart } from './hud/screens';
 import { clearSaves, peekSlot, readSave, writeSave } from './save/store';
 import { createVitals } from './hud/vitals';
@@ -98,6 +100,8 @@ declare global {
       placeVillager(x: number, z: number, yaw?: number): void;
       placeBlock(kind: string, x: number, z: number): string | null;
       ground(x: number, z: number): number;
+      /** Dev only: what the last frame drew (the hero's pose and the camera's focus), for the motion probe. */
+      drawn(): { hero: { x: number; y: number; z: number; yaw: number; phase: number; moving: boolean }; focus: { x: number; y: number; z: number }; ticks: number } | null;
     };
   }
 }
@@ -358,6 +362,7 @@ if (import.meta.env.DEV) {
       aim = { x, z };
     },
     villager: () => (game.villager ? { ...game.villager } : null),
+    drawn: () => lastDrawn,
     ground: (x, z) => {
       const col = columnAt(world, x, z);
       return (col >= 0 ? world.height[col]! : 1) * CELL_H;
@@ -704,7 +709,20 @@ const dying: (IslandCreature & { t: number })[] = [];
 let hurtFlash = 0;
 const SEE = 30;
 
-const drawCreatures = (dt: number, now: number): void => {
+// Everything that walks is drawn between its last two ticks (motion.ts), not where the last tick left
+// it: 小灯 under id HERO_ID, creatures and 栗子 under their own ids.
+const motion = new TickSmoother();
+const HERO_ID = -1;
+const MOB_STRIDE = { rabbit: 9, crawler: 7, boar: 5 } as const;
+const strideOf = (kind: string): number => (MOB_STRIDE as Record<string, number>)[kind] ?? 5;
+const walkers = (): { id: number; p: { x: number; z: number; yaw: number }; stride: number }[] => {
+  const out = [{ id: HERO_ID, p: world.player, stride: 4.6 }];
+  for (const m of game.mobs) out.push({ id: m.id, p: m, stride: strideOf(m.kind) });
+  if (game.villager) out.push({ id: game.villager.id, p: game.villager, stride: 8 });
+  return out;
+};
+
+const drawCreatures = (dt: number, now: number, alpha: number): void => {
   const list: IslandCreature[] = [];
   const { x: px, z: pz } = world.player;
   for (const m of game.mobs) {
@@ -712,16 +730,14 @@ const drawCreatures = (dt: number, now: number): void => {
       mobSeen.delete(m.id);
       continue;
     }
-    const prev = mobSeen.get(m.id);
-    const step = prev ? Math.hypot(m.x - prev.x, m.z - prev.z) : 0;
-    const gait = (prev?.gait ?? m.id) + step * (m.kind === 'rabbit' ? 9 : m.kind === 'crawler' ? 7 : 5);
-    const moving = step > 1e-4 || (prev?.moving === true && m.state !== 'graze' && m.state !== 'rest' && m.state !== 'windup' && m.state !== 'hide' && m.state !== 'chase');
+    const d = motion.at(m.id, m, alpha);
+    const gait = d.gait + m.id;
     const flash = flashAt.get(m.id) ?? 0;
     if (flash > 0) flashAt.set(m.id, Math.max(0, flash - dt * 4));
     const c = {
-      id: m.id, kind: m.kind, x: m.x, z: m.z, yaw: m.yaw,
-      phase: step > 1e-4 ? gait : gait + now / 1000,
-      moving: step > 1e-4 || (moving && step > 0),
+      id: m.id, kind: m.kind, x: d.x, z: d.z, yaw: d.yaw,
+      phase: d.moving ? gait : gait + now / 1000,
+      moving: d.moving,
       windup: m.state === 'windup' ? m.t / MOBS[m.kind].windup : -1,
       flash, fade: 0,
     };
@@ -731,11 +747,9 @@ const drawCreatures = (dt: number, now: number): void => {
   // M6: 栗子 rides the creature pool as a fox (not while indoors).
   const v = game.villager;
   if (v && v.state !== 'home') {
-    const prev = mobSeen.get(v.id);
-    const step = prev ? Math.hypot(v.x - prev.x, v.z - prev.z) : 0;
-    const gait = (prev?.gait ?? 0) + step * 8;
-    const c = { id: v.id, kind: 'fox' as const, x: v.x, z: v.z, yaw: v.yaw, phase: step > 1e-4 ? gait : now / 1000 * 2, moving: step > 1e-4, windup: -1, flash: 0, fade: 0 };
-    mobSeen.set(v.id, { ...c, gait });
+    const d = motion.at(v.id, v, alpha);
+    const c = { id: v.id, kind: 'fox' as const, x: d.x, z: d.z, yaw: d.yaw, phase: d.moving ? d.gait : now / 1000 * 2, moving: d.moving, windup: -1, flash: 0, fade: 0 };
+    mobSeen.set(v.id, { ...c, gait: d.gait });
     list.push(c);
   } else if (v) mobSeen.delete(v.id);
   for (let i = dying.length - 1; i >= 0; i--) {
@@ -766,6 +780,9 @@ const climateOf = (): Parameters<typeof view.setClimate>[0] => {
   return { year, rain, snow: falling(game.weather, 'snow'), cover: 0.9 * t * t * (3 - 2 * t), wet: rain * 0.8, leaves };
 };
 
+/** Dev only: what the last frame drew (see __hf.drawn). */
+let lastDrawn: { hero: { x: number; y: number; z: number; yaw: number; phase: number; moving: boolean }; focus: { x: number; y: number; z: number }; ticks: number } | null = null;
+
 /** Camera yaw (degrees) the view is swinging to, so a worked prop is not between it and 小灯. */
 let swingTo: number | null = null;
 
@@ -780,22 +797,37 @@ const frame = (now: number): void => {
     s: keys.has('KeyS'),
     d: keys.has('KeyD'),
   }), view.yaw());
-  const before = { x: world.player.x, z: world.player.z };
   const commands = pending;
   pending = [];
-  handle(stepGame(game, { dir, commands }, stepped.ticks));
+  if (stepped.ticks > 0) {
+    // All but the last tick, then mark where everything is, then the last one (motion.ts). The same
+    // ticks in the same order as one call: the sim cannot tell.
+    handle(stepGame(game, { dir, commands }, stepped.ticks - 1));
+    for (const w of walkers()) motion.mark(w.id, w.p);
+    handle(stepGame(game, { dir }, 1));
+  } else handle(stepGame(game, { dir, commands }, 0));
   // M5: asleep, the night runs SLEEP.speed times faster, one tick at a time so she wakes on the tick.
   for (let k = stepped.ticks * (SLEEP.speed - 1); k > 0 && game.sleep; k--) handle(stepGame(game, { dir: null }, 1));
+  if (stepped.ticks > 0) {
+    const live = new Set<number>();
+    for (const w of walkers()) {
+      motion.settle(w.id, w.p, w.stride);
+      live.add(w.id);
+    }
+    motion.keep(live);
+  }
+  // How far the clock is into the next tick: things are drawn that far from their last tick to now.
+  const alpha = acc / TICK;
+  const drawnHero = motion.at(HERO_ID, world.player, alpha);
   const part = partOf(world.time);
   if (part !== lastPart) {
     lastPart = part;
     if (part === 'dawn') save('auto');
   }
-  const walked = Math.hypot(world.player.x - before.x, world.player.z - before.z);
-  gait += walked * 4.6;
-  const moving = walked > 1e-4;
+  const moving = drawnHero.moving;
+  gait = drawnHero.gait;
 
-  const column = columnAt(world, world.player.x, world.player.z);
+  const column = columnAt(world, drawnHero.x, drawnHero.z);
   const ground = (column >= 0 ? world.height[column]! : 1) * CELL_H;
   const eye = view.eye();
   const action = game.action;
@@ -821,14 +853,15 @@ const frame = (now: number): void => {
     if (!working || Math.abs(diff) < 2) swingTo = null;
     else view.yawBy(Math.sign(diff) * Math.min(Math.abs(diff), 140 * dt));
   }
-  view.setFocus(world.player.x, ground + 0.75, world.player.z);
+  const focusNow = { x: drawnHero.x, y: ground + 0.75, z: drawnHero.z };
+  view.setFocus(focusNow.x, focusNow.y, focusNow.z);
   const ghostly = game.ghost !== null;
-  view.setHero({
-    x: world.player.x,
+  const heroPose: Parameters<typeof view.setHero>[0] = {
+    x: drawnHero.x,
     y: ghostly ? ground + 0.22 + Math.sin(now / 420) * 0.07 : ground,
     ghost: ghostly ? 1 : 0,
-    z: world.player.z,
-    yaw: world.player.yaw,
+    z: drawnHero.z,
+    yaw: drawnHero.yaw,
     phase: moving ? gait : now / 1000 * 2,
     moving,
     act: game.sleep ? 'sleep' : working ? HERO_ACT[working.verb] : null,
@@ -836,12 +869,14 @@ const frame = (now: number): void => {
     hidden: game.sleep?.hut !== undefined,
     actT: working ? working.t / swingTime(game, working.verb) : 0,
     time: now / 1000,
-  });
+  };
+  view.setHero(heroPose);
+  if (import.meta.env.DEV) lastDrawn = { hero: { x: heroPose.x, y: heroPose.y, z: heroPose.z, yaw: heroPose.yaw, phase: heroPose.phase, moving: heroPose.moving }, focus: { ...focusNow }, ticks: stepped.ticks };
   const body = game.inv.body?.item;
   view.setWorn(body === 'armor' || body === 'scarf' || body === 'strawhat' || body === 'basket' ? body : null);
   const hand = game.inv.hand?.item;
   view.setHeld(!game.sleep && (hand === 'axe' || hand === 'pickaxe' || hand === 'torch' || hand === 'spear') ? (hand as HeldTool) : null);
-  drawCreatures(dt, now);
+  drawCreatures(dt, now, alpha);
   hurtFlash = Math.max(0, hurtFlash - dt * 3);
 
   // The light: the nearest burning fire, else the torch in hand.
