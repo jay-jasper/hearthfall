@@ -24,6 +24,7 @@ declare global {
       /** Dev screenshots only: put 小灯 somewhere (never used by the game loop or replays). */
       teleport(x: number, z: number, yaw?: number): void;
       props(): { kind: string; x: number; z: number }[];
+      probeGpu(n?: number): { sceneMs: number; postMs: number };
     };
   }
 }
@@ -60,6 +61,7 @@ if (import.meta.env.DEV) {
       if (yaw !== undefined) world.player.yaw = yaw;
     },
     props: () => world.props.map((p) => ({ kind: p.kind, x: p.x, z: p.z })),
+    probeGpu: (n) => view.probeGpu(n),
   };
 }
 

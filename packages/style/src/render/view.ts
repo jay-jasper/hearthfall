@@ -93,6 +93,11 @@ export interface IslandView {
   zoom(deltaY: number): void;
   yawBy(degrees: number): void;
   frame(nowMs: number): IslandStats;
+  /**
+   * Dev measurement: re-draws the last frame's scene pass and its post pass `n` times each, waiting
+   * for the GPU after each batch, and returns the mean milliseconds per pass. Not used by the game.
+   */
+  probeGpu(n?: number): { sceneMs: number; postMs: number };
   dispose(): void;
 }
 
@@ -778,6 +783,29 @@ export function createIslandView(canvas: HTMLCanvasElement, opts: IslandOptions 
       renderer.render(effectScene, persp);
 
       return { visibleChunks: chosen.size, chunkTotal: chunksX * chunksZ, builtChunks: builtKeys.size, fps, part, bootMs };
+    },
+    probeGpu(n = 30) {
+      const gl = renderer.getContext();
+      const time = (draw: () => void): number => {
+        draw();
+        gl.finish();
+        const t0 = performance.now();
+        for (let i = 0; i < n; i++) draw();
+        gl.finish();
+        return (performance.now() - t0) / n;
+      };
+      const sceneMs = time(() => {
+        renderer.setRenderTarget(town.draw);
+        renderer.clear(true, true, false);
+        renderer.render(skyScene, persp);
+        renderer.render(world, persp);
+      });
+      const postMs = time(() => {
+        renderer.setRenderTarget(null);
+        renderer.render(postScene, postCamera);
+        renderer.render(effectScene, persp);
+      });
+      return { sceneMs, postMs };
     },
     dispose() {
       for (const d of draws) d.mesh.dispose();
