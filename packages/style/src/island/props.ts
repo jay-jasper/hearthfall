@@ -207,94 +207,116 @@ interface BoulderOptions {
   segments?: number;
 }
 
+/** Smooth 3D value noise, 0–1, seeded (trilinear over hashed lattice values, smoothstepped). */
+function vnoise(seed: number, px: number, py: number, pz: number): number {
+  const ix = Math.floor(px), iy = Math.floor(py), iz = Math.floor(pz);
+  const f = (t: number): number => t * t * (3 - 2 * t);
+  const fx = f(px - ix), fy = f(py - iy), fz = f(pz - iz);
+  const v = (a: number, c: number, e: number): number => unit(seed, ix + a + 512, iy + c + 512, iz + e + 512);
+  const lerp = (a: number, c: number, t: number): number => a + (c - a) * t;
+  return lerp(
+    lerp(lerp(v(0, 0, 0), v(1, 0, 0), fx), lerp(v(0, 1, 0), v(1, 1, 0), fx), fy),
+    lerp(lerp(v(0, 0, 1), v(1, 0, 1), fx), lerp(v(0, 1, 1), v(1, 1, 1), fx), fy),
+    fz,
+  );
+}
+
 /**
- * An irregular, faceted stone: a coarse sphere pushed in and out by a few seeded waves, with a
- * flattened bed so it sits on the ground and a squashed crown. Facets are flat-shaded and each one
- * gets its own small shift of tone, like dabs of paint. Moss is coloured onto the stone's own
- * vertices (on the crown, on ledges that face up, and in the crease along the ground), so it
- * hugs the surface and fades out softly instead of sitting on top as a separate cap.
+ * A rounded stone, all of a piece: a finely divided sphere swelled in and out by a few slow seeded
+ * waves (so it is never a perfect egg, and never has a corner), its crown eased flat and its bed
+ * sunk in the ground. Normals come from the swelled surface itself, so the light rolls over its
+ * bumps. Tone drifts smoothly over it. Moss grows in mottled patches, on the crown and in the hollows
+ * and along the ground, coloured onto the stone's own vertices so it hugs the surface.
  */
 function boulder(b: MeshBuilder, x: number, y: number, z: number, rx: number, ry: number, rz: number, seed: number, o: BoulderOptions): void {
-  const rings = o.rings ?? 7, segs = o.segments ?? 10;
-  const waves = [0, 1, 2, 3].map((k) => {
+  const rings = o.rings ?? 12, segs = o.segments ?? 18;
+  // three slow swells, then two finer undulations: a pebble's surface, never a corner
+  const waves = [0, 1, 2, 3, 4].map((k) => {
     const t = unit(seed, k, 1) * Math.PI * 2, p = Math.acos(unit(seed, k, 2) * 2 - 1);
-    const f = 1.6 + k * 1.1;
-    return { d: [Math.sin(p) * Math.cos(t) * f, Math.cos(p) * f, Math.sin(p) * Math.sin(t) * f] as const, ph: unit(seed, k, 3) * 6.28, a: 0.11 / (1 + k * 0.55) };
+    const f = k < 3 ? 1.1 + k * 0.85 : 3.4 + (k - 3) * 1.3;
+    return { d: [Math.sin(p) * Math.cos(t) * f, Math.cos(p) * f, Math.sin(p) * Math.sin(t) * f] as const, ph: unit(seed, k, 3) * 6.28, a: k < 3 ? 0.075 / (1 + k * 0.7) : 0.022 };
   });
   const radius = (d: readonly [number, number, number]): number =>
     1 + waves.reduce((sum, w) => sum + w.a * Math.sin(w.d[0] * d[0] + w.d[1] * d[1] + w.d[2] * d[2] + w.ph), 0);
+  const dirOf = (theta: number, phi: number): [number, number, number] => [Math.cos(theta) * Math.cos(phi), Math.sin(theta), Math.cos(theta) * Math.sin(phi)];
   const surface = (theta: number, phi: number, lift = 0): [number, number, number] => {
-    const d: [number, number, number] = [Math.cos(theta) * Math.cos(phi), Math.sin(theta), Math.cos(theta) * Math.sin(phi)];
+    const d = dirOf(theta, phi);
     const r = radius(d) + lift;
     let py = d[1] * r;
-    if (py > 0.55) py = 0.55 + (py - 0.55) * 0.6; //   a squashed, slightly flat crown
-    py = Math.max(py, -0.5); //                         the bed it lies on
+    if (py > 0.3) py -= 0.2 * (py - 0.3) * (py - 0.3); //   the crown eased flatter, without a crease
+    py = Math.max(py, -0.5); //                              the bed it lies on (in the ground)
     return [x + d[0] * r * rx, y + py * ry, z + d[2] * r * rz];
   };
+  const normalAt = (theta: number, phi: number): Vec3 => {
+    const e = 0.02;
+    const t0 = Math.max(-Math.PI / 2 + 0.03, Math.min(Math.PI / 2 - 0.03, theta));
+    const a = surface(t0 + e, phi), c = surface(t0 - e, phi), p = surface(t0, phi + e), q = surface(t0, phi - e);
+    const u = [a[0] - c[0], a[1] - c[1], a[2] - c[2]], v = [p[0] - q[0], p[1] - q[1], p[2] - q[2]];
+    let n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+    const out = dirOf(theta, phi);
+    if (n[0] * out[0] + n[1] * out[1] + n[2] * out[2] < 0) n = [-n[0], -n[1], -n[2]];
+    let l = Math.hypot(n[0], n[1], n[2]);
+    if (l < 1e-6 || Math.abs(theta) > Math.PI / 2 - 0.05) { n = [out[0] / rx, out[1] / ry, out[2] / rz]; l = Math.hypot(n[0], n[1], n[2]); }
+    return [n[0] / l, n[1] / l, n[2] / l];
+  };
   const stone = rgb(o.stone);
-  const mossCols = [rgb('#7f9a4a'), rgb('#9bb158'), rgb('#b0bf66')];
+  const mossCols = [rgb('#7f9a4a'), rgb('#94ac55'), rgb('#adbd64')];
   const grid: [number, number, number][][] = [];
+  const nGrid: Vec3[][] = [];
   const mossAt: number[][] = [];
+  const toneAt: number[][] = [];
+  const mossCol: Rgb[][] = [];
   for (let i = 0; i <= rings; i++) {
     const theta = -Math.PI / 2 + (i / rings) * Math.PI;
-    const row: [number, number, number][] = [];
-    const mrow: number[] = [];
+    const row: [number, number, number][] = [], nrow: Vec3[] = [], mrow: number[] = [], trow: number[] = [], crow: Rgb[] = [];
     for (let j = 0; j < segs; j++) {
-      const phi = ((j + (i % 2) * 0.5 + (unit(seed, i, j, 4) - 0.5) * 0.35) / segs) * Math.PI * 2;
+      const phi = ((j + (i % 2) * 0.5) / segs) * Math.PI * 2;
       row.push(surface(theta, phi));
-      const up = Math.sin(theta);
-      const n = unit(seed, i, j, 5);
-      const crown = smooth01(0.75 - o.moss * 0.9, 1.0 - o.moss * 0.6, up + (n - 0.5) * 0.5);
-      const crease = i <= 1 ? smooth01(0.45, 0.8, n) * Math.min(1, o.moss * 1.6) : 0;
-      mrow.push(o.moss > 0 ? Math.max(crown, crease) : 0);
+      nrow.push(normalAt(theta, phi));
+      const d = dirOf(theta, phi);
+      const up = d[1];
+      const blot = vnoise(seed, d[0] * 2.4 + 3, d[1] * 2.4, d[2] * 2.4) * 0.65 + vnoise(seed + 7, d[0] * 6, d[1] * 6, d[2] * 6) * 0.35;
+      const hollow = smooth01(0.0, -0.06, radius(d) - 1);
+      const ground = smooth01(-0.25, -0.45, up);
+      const crown = smooth01(0.1, 0.75, up);
+      const score = crown * (0.2 + o.moss * 0.75) + hollow * 0.55 + ground * 0.45 + (blot - 0.5) * 1.1;
+      mrow.push(o.moss > 0 ? smooth01(0.6, 0.74, score) : 0);
+      trow.push(0.9 + 0.17 * vnoise(seed + 3, d[0] * 3.2, d[1] * 3.2, d[2] * 3.2));
+      const mc = vnoise(seed + 11, d[0] * 4, d[1] * 4, d[2] * 4);
+      crow.push(mc < 0.4 ? mixRgb(mossCols[0]!, mossCols[1]!, mc / 0.4) : mixRgb(mossCols[1]!, mossCols[2]!, (mc - 0.4) / 0.6));
     }
-    grid.push(row);
-    mossAt.push(mrow);
+    grid.push(row); nGrid.push(nrow); mossAt.push(mrow); toneAt.push(trow); mossCol.push(crow);
   }
   b.setInk(o.ink).setSway(0);
-  const colorOf = (i: number, j: number, f: number): Rgb => {
-    const tone = 0.9 + 0.16 * f;
+  const colorOf = (i: number, j: number): Rgb => {
+    const tone = toneAt[i]![j]!;
     const base: Rgb = [stone[0] * tone, stone[1] * tone, stone[2] * (tone - 0.03)];
-    const m = mossAt[i]![j % segs]!;
-    return mixRgb(base, mossCols[(i + j) % 3]!, m);
-  };
-  // Smooth normals, from the ellipsoid the stone was pushed out of: the facets keep their silhouette
-  // (a stone is still chipped) but the light and the creases' ink run over them as over a pebble.
-  const nrm = (q: readonly [number, number, number]): Vec3 => {
-    const v: [number, number, number] = [(q[0] - x) / (rx * rx), (q[1] - y) / (ry * ry), (q[2] - z) / (rz * rz)];
-    const l = Math.hypot(v[0], v[1], v[2]) || 1;
-    return [v[0] / l, v[1] / l, v[2] / l];
+    return mixRgb(base, mossCol[i]![j]!, mossAt[i]![j]!);
   };
   for (let i = 0; i < rings; i++) {
     for (let j = 0; j < segs; j++) {
       const j1 = (j + 1) % segs;
-      const f = unit(seed, i, j, 6);
       const a = grid[i]![j]!, bb = grid[i]![j1]!, c = grid[i + 1]![j1]!, d = grid[i + 1]![j]!;
+      const na = nGrid[i]![j]!, nb = nGrid[i]![j1]!, nc = nGrid[i + 1]![j1]!, nd = nGrid[i + 1]![j]!;
       const mossy = (mossAt[i]![j]! + mossAt[i]![j1]! + mossAt[i + 1]![j1]! + mossAt[i + 1]![j]!) / 4;
-      b.setPattern(mossy > 0.55 ? PATTERN.leaves : PATTERN.rock);
-      const cols = [colorOf(i, j, f), colorOf(i, j1, f), colorOf(i + 1, j1, f), colorOf(i + 1, j, f)];
-      // Wound so the face looks outwards; split along alternating diagonals for an irregular cut.
-      if ((i + j) % 2 === 0) {
-        b.tri(a, c, bb, { colors: [cols[0]!, cols[2]!, cols[1]!], normals: [nrm(a), nrm(c), nrm(bb)] });
-        b.tri(a, d, c, { colors: [cols[0]!, cols[3]!, cols[2]!], normals: [nrm(a), nrm(d), nrm(c)] });
-      } else {
-        b.tri(a, d, bb, { colors: [cols[0]!, cols[3]!, cols[1]!], normals: [nrm(a), nrm(d), nrm(bb)] });
-        b.tri(bb, d, c, { colors: [cols[1]!, cols[3]!, cols[2]!], normals: [nrm(bb), nrm(d), nrm(c)] });
-      }
+      b.setPattern(mossy > 0.6 ? PATTERN.leaves : PATTERN.rock);
+      const ca = colorOf(i, j), cb = colorOf(i, j1), cc = colorOf(i + 1, j1), cd = colorOf(i + 1, j);
+      b.tri(a, c, bb, { colors: [ca, cc, cb], normals: [na, nc, nb] });
+      b.tri(a, d, c, { colors: [ca, cd, cc], normals: [na, nd, nc] });
     }
   }
-  // Cracks: thin dark seams wandering down from near the crown, lying just on the surface.
-  b.setPattern(PATTERN.none).setColor([Math.round(stone[0] * 0.45), Math.round(stone[1] * 0.48), Math.round(stone[2] * 0.5)]);
+  // Cracks: a few thin dark seams wandering down from near the crown, lying just on the surface.
+  b.setPattern(PATTERN.none).setColor([Math.round(stone[0] * 0.5), Math.round(stone[1] * 0.52), Math.round(stone[2] * 0.52)]);
   for (let k = 0; k < o.cracks; k++) {
     let phi = unit(seed, k, 7) * Math.PI * 2;
-    const steps = 4;
-    const w = 0.02 * Math.max(rx, rz);
+    const steps = 6;
+    const w = 0.014 * Math.max(rx, rz);
     let prev: [number, number, number] | null = null;
     let prevPhi = phi;
     for (let s = 0; s <= steps; s++) {
-      const theta = 0.95 - (s / steps) * (0.9 + unit(seed, k, 8) * 0.5);
-      if (s > 0) phi += (unit(seed, k, s, 9) - 0.5) * 0.35;
-      const p = surface(theta, phi, 0.02);
+      const theta = 0.85 - (s / steps) * (0.6 + unit(seed, k, 8) * 0.4);
+      if (s > 0) phi += (unit(seed, k, s, 9) - 0.5) * 0.25;
+      const p = surface(theta, phi, 0.012);
       if (prev) {
         const off = (ph: number): [number, number, number] => [-Math.sin(ph) * w, 0, Math.cos(ph) * w];
         const o0 = off(prevPhi), o1 = off(phi);
@@ -332,10 +354,10 @@ export function rockMesh(x: number, z: number, groundY: number): MeshData {
     boulder(b, px, groundY + ry * 0.48 + lift, pz, r * (1 + unit(seed, i, 11) * 0.15), ry, r * (0.9 + unit(seed, i, 12) * 0.2), hash(seed, i), {
       stone: tints[(i + (seed % 4)) % tints.length]!,
       moss: i === 0 ? 0.45 : i < 4 ? 0.4 : 0.3,
-      cracks: i === 0 ? 3 : i < 4 ? 1 : 0,
+      cracks: i === 0 ? 2 : i < 3 ? 1 : 0,
       ink: `stone-${i}`,
-      rings: r > 0.25 ? 7 : 5,
-      segments: r > 0.25 ? 11 : 8,
+      rings: r > 0.25 ? 14 : r > 0.17 ? 11 : 9,
+      segments: r > 0.25 ? 22 : r > 0.17 ? 17 : 14,
     });
   });
   return b.build();
@@ -386,8 +408,8 @@ export function hearthMesh(x: number, z: number, groundY: number): MeshData {
     ink: 'hearth-dirt',
     segments: 14,
   });
-  // Ring of irregular, cool grey stones (darker than a lit wall, so firelight warms them without
-  // turning them pink).
+  // Ring of rounded, warm grey stones (darker than a lit wall, so firelight warms them without
+  // turning them pink), with a few dabs of moss low down where they meet the ground.
   const ring = 11;
   for (let i = 0; i < ring; i++) {
     const a = (i / ring) * Math.PI * 2;
@@ -395,11 +417,11 @@ export function hearthMesh(x: number, z: number, groundY: number): MeshData {
     const size = 0.13 + unit(i, 21) * 0.04;
     boulder(b, x + Math.cos(a) * r, groundY + 0.055, z + Math.sin(a) * r, size * 1.1, size * 0.85, size, hash(i, 'hearth'), {
       stone: i % 3 === 0 ? '#918c82' : i % 3 === 1 ? '#9d988c' : '#88837a',
-      moss: 0,
-      cracks: i % 4 === 0 ? 1 : 0,
+      moss: i % 3 === 1 ? 0.12 : 0,
+      cracks: 0,
       ink: 'stones',
-      rings: 5,
-      segments: 8,
+      rings: 9,
+      segments: 14,
     });
   }
 
